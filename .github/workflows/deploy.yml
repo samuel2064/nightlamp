@@ -98,6 +98,7 @@ jobs:
 
   deploy-frontend:
     name: Deploy frontend service
+    if: ${{ github.ref == 'refs/heads/main' }}
     needs: [verify, verify-frontend]
     runs-on: ubuntu-latest
     environment: production
@@ -130,8 +131,9 @@ jobs:
       - name: Check backend health
         run: |
           for i in $(seq 1 6); do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "https://nightlamp-api.onrender.com/api/health" || true)
-            echo "Attempt $i: HTTP $STATUS"
+            STATUS=$(curl -s -o /tmp/backend_health -w "%{http_code}" "https://nightlamp-api.onrender.com/api/health" || true)
+            BODY=$(head -c 2000 /tmp/backend_health 2>/dev/null || true)
+            echo "Attempt $i: /api/health HTTP $STATUS :: $BODY"
             if [ "$STATUS" = "200" ]; then break; fi
             sleep 20
           done
