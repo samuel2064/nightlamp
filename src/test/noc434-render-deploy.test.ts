@@ -153,6 +153,15 @@ function extractJob(yaml: string, jobName: string): string {
   return rest.slice(0, end < 0 ? rest.length : end).join('\n');
 }
 
+function extractStep(job: string, stepName: string): string {
+  const lines = job.split('\n');
+  const start = lines.findIndex((line) => line.trim() === `- name: ${stepName}`);
+  assert.ok(start >= 0, `the job has no ${stepName} step`);
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^ {6}- /.test(line));
+  return rest.slice(0, end < 0 ? rest.length : end).join('\n');
+}
+
 describe('NOC-434 the Render deploy trigger pins the commit and waits for the deploy to go live', () => {
   it('creates the deploy for the pinned commit and waits until it is live', async () => {
     const stub = await startStub({ pollStatuses: ['build_in_progress', 'live'] });
@@ -445,9 +454,34 @@ describe('NOC-434 the deploy workflow waits for the deploy before the storage ga
     assert.ok(needsLine.includes('deploy-backend'), 'the smoke job no longer needs the deploy job');
   });
 
-  it('leaves the frontend deploy job alone', () => {
+  it('guards the frontend deploy job to the main branch', () => {
     const job = extractJob(yaml, 'deploy-frontend');
-    assert.ok(job.includes("-d '{}'"), 'the frontend deploy job was changed by this scope');
+    const lines = job.split('\n');
+    const guardIndex = lines.findIndex((line) => line === "    if: ${{ github.ref == 'refs/heads/main' }}");
+    assert.ok(
+      guardIndex >= 0,
+      'the frontend deploy job is not guarded to the main branch, so a dispatch from another ref deploys to production'
+    );
+    const firstStepIndex = lines.findIndex((line) => /^ {6}- /.test(line));
+    assert.ok(firstStepIndex > guardIndex, 'the frontend guard is not a job-level guard');
+  });
+
+  it('publishes the backend health body in the smoke job', () => {
+    const job = extractJob(yaml, 'smoke');
+    const step = extractStep(job, 'Check backend health');
+    assert.ok(!step.includes('-o /dev/null'), 'the backend health step still discards the health body');
+    assert.ok(
+      /curl[^\n]*-o \/tmp\/backend_health/.test(step),
+      'the backend health step does not capture the health body'
+    );
+    const printed = step.match(/head -c (\d+) \/tmp\/backend_health/);
+    assert.ok(printed, 'the backend health step does not print a bounded health body');
+    const bound = Number(printed[1]);
+    assert.ok(
+      bound >= 2000,
+      `the health body bound is ${bound} bytes, too small to carry the build identity and the storage facts`
+    );
+    assert.ok(step.includes('$BODY'), 'the backend health step does not print the health body');
   });
 
   it('names the proved deploy id in the failure alert', () => {
