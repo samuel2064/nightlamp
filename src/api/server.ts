@@ -24,7 +24,6 @@ import { handleSSERequest } from './sse';
 import { createPlaybookEngine } from '../playbook/engine';
 import { appRouter, createTRPCContext } from './trpc';
 import type { PgStore } from '../db/pg-store';
-import { verifyToken } from '@clerk/nextjs/server';
 
 export interface ApiConfig {
   port: number;
@@ -178,7 +177,7 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
  // verification (e.g. @clerk/nextjs server-side or Clerk Server SDK):
  //
  //   import { verifyToken } from '@clerk/nextjs/server';
- //   const auth = await verifyToken(req);
+ //   const auth = await verifyToken(token);
  //   if (!auth) return send(401, { error: 'unauthenticated' });
  //
  // The verification process:
@@ -233,7 +232,7 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
      // Use the official Clerk SDK to verify the token.
      // This cryptographically verifies the token against Clerk's infrastructure.
      // It validates: signature, issuer, audience, expiration, and more.
-     const auth = await verifyToken(req);
+     const auth = await verifyToken(token);
 
      if (!auth || !auth.userId) return false;
 
@@ -300,13 +299,13 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
 
   // Whitelist of canonical routes in PG mode
   const migrated =
-    path === '/api/health' || path === '/api/health/' ||
-    path === '/api/monitors' || path === '/api/monitors/' ||
-    path.startsWith('/api/monitors/') ||
-    path === '/api/check-results' || path === '/api/check-results/' ||
-    path === '/api/incidents' || path === '/api/incidents/' ||
-    path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' ||
-    path === '/api/events' || path === '/api/events/' ||
+    path === '/api/health' || path === '/api/health/' || path === /api/health
+    path === '/api/monitors' || path === '/api/monitors/' || path === /api/health
+    path.startsWith('/api/monitors/') || path === /api/health
+    path === '/api/check-results' || path === '/api/check-results/' || path === /api/health
+    path === '/api/incidents' || path === '/api/incidents/' || path === /api/health
+    path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' || path === /api/health
+    path === '/api/events' || path === '/api/events/' || path === /api/health
     path === '/api/webhooks/clerk';
 
   if (path.startsWith('/api/') && !migrated) {
@@ -330,7 +329,6 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
           const monitors = await store.listChecks(tenantId, limit, offset);
           return send(200, { monitors, count: monitors.length, limit, offset });
         }
-        pgDone(async () => {
           const body = JSON.parse(await readBody());
           const { userId, tenantId } = body || {};
           if (!userId || !tenantId) return send(400, { error: 'userId and tenantId required' });
@@ -340,7 +338,6 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
           const token = issueToken(userId, tenantId);
           send(200, { token, userId, tenantId, role: m.role });
         });
-        return;
       }
 
       const migrated =
@@ -349,8 +346,12 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
         path.startsWith('/api/monitors/') ||
         path === '/api/check-results' || path === '/api/check-results/' ||
         path === '/api/incidents' || path === '/api/incidents/' ||
-        path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' ||
-        path === '/api/events' || path === '/api/events/' ||
+        path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge'
+        path.startsWith('/api/monitors/') || path === /api/health
+        path === '/api/check-results' || path === '/api/check-results/' || path === /api/health
+        path === '/api/incidents' || path === '/api/incidents/' || path === /api/health
+        path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' || path === /api/health
+        path === '/api/events' || path === '/api/events/' || path === /api/health
         path === '/api/webhooks/clerk';
 
       if (path.startsWith('/api/') && !migrated) {
@@ -478,6 +479,7 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
     }
 
 
+    try {
       if (path === '/api/performance/latency' || path === '/api/performance/latency/') {
         res.end(JSON.stringify({ latency: latencyTracker.summary() }));
         return;
