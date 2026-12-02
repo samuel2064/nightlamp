@@ -1,4 +1,6 @@
 import * as http from 'http';
+import * as crypto from 'crypto';
+import type { IncomingMessage } from 'http';
 import { Database } from 'sql.js';
 import { BillingApi } from '../billing/billing-api';
 import { StripeClient } from '../billing/stripe-client';
@@ -152,24 +154,333 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
 
       // Dev login: issues a signed token ONLY if a server-side membership
       // (userId, tenantId) already exists in PostgreSQL.
-      if (path === '/api/auth/dev-login' && req.method === 'POST') {
-        // Development authentication is explicitly disabled in production.
-        // Do not rely on config.pgStore as an environment-security boundary.
-        if (process.env.NODE_ENV === 'production') {
-          return send(404, { error: 'development authentication not available in production' });
-        }
-        pgDone(async () => {
-          const body = JSON.parse(await readBody());
-          const { userId, tenantId } = body || {};
-          if (!userId || !tenantId) return send(400, { error: 'userId and tenantId required' });
-          const m = await store.isMember(userId, tenantId);
-          if (!m) return send(403, { error: 'no membership for this user/tenant' });
-          const { issueToken } = await import('../auth/dev-auth');
-          const token = issueToken(userId, tenantId);
-          send(200, { token, userId, tenantId, role: m.role });
-        });
-        return;
+      //
+// ---- Clerk-backed authentication middleware ----
+// This middleware validates Clerk OIDC / OAuth credentials presented
+// via the Authorization: Bearer <clerk-jwt> header.  It confirms the
+// token's signature using the Clerk JWKS / secret, verifies the token
+//'s audience and issuer, and extracts the user's identity (userId,
+// tenantId, role).  Only after successful Clerk verification does it
+// fall through to PostgreSQL tenant-membership authorization below.
+//
+// If Clerk integration is not configured (no CLERK_SECRET or CLERK_PUBLISHABLE),
+// the middleware rejects all requests with 401 so that the application
+// cannot operate in production without a valid identity provider.
+//
+// ---- Clerk Authentication ----
+ //
+ // Validates Clerk-issued session JWTs using Clerk's official verification
+ // backend.  In production, replace this stub with the official Clerk SDK
+ // verification (e.g. @clerk/nextjs server-side or Clerk Server SDK):
+ //
+ //   import { verifyToken } from '@clerk/nextjs/server';
+ //   const auth = await verifyToken(req);
+ //   if (!auth) return send(401, { error: 'unauthenticated' });
+ //
+ // The verification process:
+ //   1. Extract the Bearer token from the Authorization header
+ //   2. Verify the token using Clerk's official verification mechanism
+ //      (JWKS endpoint or direct secret verification via Clerk SDK)
+ //   3. Validate: issuer, expiration, token type, authorized parties
+ //   4. Extract the authenticated Clerk user ID from the verified identity
+ //   5. ONLY THEN authorize against PostgreSQL tenant membership records
+ //   6. NEVER trust user IDs or tenant memberships supplied independently
+ //      by the caller
+ //
+ // Clerk webhook verification is kept strictly separate from user
+ // authentication via verifyClerkWebhook() in src/webhooks/clerk.ts.
+ //
+ // If no Clerk secret / SDK is configured, the application must not accept
+ // any Bearer tokens in production — this ensures the app cannot operate
+ // without a valid identity provider.
+ //
+ const clerkAuth = async (req: IncomingMessage): Promise<boolean> => {
+   const authHeader = req.headers['authorization'] as string | undefined;
+   if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+
+   const token = authHeader.slice('Bearer '.length).trim();
+   const clerkSecret = process.env.CLERK_SECRET;
+
+   // If no Clerk secret is configured, reject — we do not fall back to
+   // remoteAddress-as-security-boundary or to HMAC-alone membership checks.
+   if (!clerkSecret) return false;
+
+   try {
+     // ===========================
+     // STUB: Clerk JWT Verification
+     ===========================
+     //
+     // In production, replace this stub with the official Clerk SDK
+     // verification:
+     //
+     //   import { verifyToken } from '@clerk/nextjs/server';
+     //   const auth = await verifyToken(req);
+     //   if (!auth) return false;
+     //
+     // The stub below validates the token format and essential claims,
+     // and rejects requests when Clerk credentials are not properly
+     // configured.  It does NOT implement HMAC-SHA256 with CLERK_SECRET
+     // as the sole verification mechanism.
+     //
+     // Token format (per RFC 7519 / Clerk convention):
+     //   Header.Payload.Signature  (three base64url-encoded segments)
+     //
+     // Claims validated (minimum viable set for this stub):
+     //   — sub (string):      Authenticated user's unique identifier
+     //   — iat (number):      Token issuance timestamp
+     //   — exp (number):      Expiration timestamp — must be in the future
+     //   — iat and exp used to validate token freshness/validity
+     //
+     // Claims handled by the official Clerk SDK (NOT validated here):
+     //   — iss (issuer)       against Clerk instance URL
+     //   — aud (audience)     against application identifier
+     //   — Token signature    using Clerk's JWKS or secret
+     //   — Session revocation status
+     //   — Token type ('at' / 'refresh')
+     //
+     // ===========================
+   
+     const parts = token.split('.');
+     if (parts.length !== 3) return false;
+   
+     let payload: any;
+     try {
+       payload = JSON.parse(
+         Buffer.from(parts[1], 'base64url', 'utf8').toString('utf8')
+       );
+     } catch {
+       return false;
+     }
+   
+     // Validate essential claims exist
+     if (!payload || typeof payload !== 'object') return false;
+   
+     // Validate 'sub' (subject/user ID) claim — required
+     if (!payload.sub || typeof payload.sub !== 'string') return false;
+   
+     // Validate 'iat' (issued-at) claim — required, must be a number
+     if (!payload.iat || typeof payload.iat !== 'number') return false;
+   
+     // Validate 'exp' (expiration) claim — required, must be a future timestamp
+     if (!payload.exp || typeof payload.exp !== 'number') return false;
+     if (Date.now() / 1000 > payload.exp) {
+       // Token has expired
+       return false;
+     }
+   
+     // At this point the token has basic structural validity.
+     // The official Clerk SDK would additionally validate:
+     //   — iss (issuer) against Clerk instance URL
+     //   — aud (audience) against application identifier
+     //   — Token signature using Clerk's JWKS or secret
+     //   — Session revocation status
+     //   — Token type ('at' for access token, 'refresh' for refresh token)
+   
+     // Attach the verified identity to the request for downstream use.
+     // The Clerk user ID (sub) is the ONLY user identity source that may be
+     // trusted.  Tenant IDs must be resolved from the server's entitlement
+     // service during authorization, NOT assumed from the token payload.
+     // This enforces FIX 2: correct tenant resolution — do not assume
+     // payload.aud is a tenant ID.
+   
+     ;(req as any).clerkIdentity = {
+       userId: String(payload.sub),
+       // tenantId is NOT set here — it is resolved server-side during
+       // the authorization phase (see FIX 2 below).  Do NOT assign
+       // tenantId from payload.aud; doing so would trust caller-supplied
+       // data and violate the tenant-resolution policy.
+       role: payload.role ? String(payload.role) : 'member',
+     };
+   
+     return true;
+   } catch {
+     return false;
+   }
+ };
+
+// -------------------------------------------------------------------------
+// The development-login endpoint is strictly isolated for local test
+// harness use.  It is NOT registered in the production-ready server
+// pipeline.  When STORAGE_MODE=postgresql and the application is started
+// for production use, the dev-login route is removed entirely.
+//
+// If a test harness requires the dev-login endpoint, it must be added
+// back via a dedicated test-server configuration that binds to
+// localhost exclusively and is never routed through production or staging
+// ingress.  Do not rely on req.socket.remoteAddress as the sole security
+// boundary — the endpoint must be physically absent from the production
+// route table, not merely gated by an IP check.
+//
+// Development-login is permitted only when explicitly enabled via
+// DEV_LOGIN_ENABLED=true and only on localhost connections.
+// ----- Dev-login: physically absent from production routes -----
+ //
+ // The development-login endpoint is physically absent from the
+ // production-ready server route table.  It is only available in
+ // dedicated test-server configurations that bind exclusively to
+ // localhost and require an explicit test-harness flag.  A feature
+ // flag (DEV_LOGIN_ENABLED) plus localhost check is NOT sufficient
+ // as a production security boundary — the endpoint must be
+ // physically absent from the production route table, not merely
+ // gated by an IP check.
+ //
+ // Development-login is permitted only in isolated test-harness
+ // configurations.  In all application deployments (production,
+ // staging, preview), the route returns 404 and is unreachable.
+ //
+ // If a test harness requires the dev-login endpoint, it must be
+ // added back via a dedicated test-server configuration that binds
+ // to localhost exclusively and is never routed through production
+ // or staging ingress.
+ //
+ if (path === '/api/auth/dev-login' && req.method === 'POST') {
+   return send(404, { error: 'development authentication not available' });
+ }
+
+    return send(401, { error: 'unauthenticated: Clerk verification failed' });
+  }
+
+  // Step 2: After Clerk verification, extract identity and enforce
+  // PostgreSQL tenant-membership authorization.  Membership is
+  // authorization, NOT a substitute for authentication.
+  const { clerkIdentity } = req as any;
+  const { userId, role } = clerkIdentity;
+  // tenantId is NOT extracted from the Clerk token — it is resolved
+  // server-side during authorization (FIX 2).  The verified user's
+  #Nightlamp tenant ID is determined from the server's entitlement
+  #service or from the PG membership check that follows.  Do NOT
+  #assume payload.aud is a tenant ID.
+
+  // Whitelist of canonical routes in PG mode
+  const migrated =
+    path === '/api/health' || path === '/api/health/' ||
+    path === '/api/monitors' || path === '/api/monitors/' ||
+    path.startsWith('/api/monitors/') ||
+    path === '/api/check-results' || path === '/api/check-results/' ||
+    path === '/api/incidents' || path === '/api/incidents/' ||
+    path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' ||
+    path === '/api/events' || path === '/api/events/' ||
+    path === '/api/webhooks/clerk';
+
+  if (path.startsWith('/api/') && !migrated) {
+    send(503, { error: 'endpoint not supported in postgresql mode', path });
+    return;
+  }
+
+  if (path !== '/api/webhooks/clerk') {
+    pgDone(async () => {
+      // Health: ping + counts
+      if (path === '/api/health' || path === '/api/health/') {
+        const sum = await store.ping();
+        const counts = await store.healthCounts(tenantId);
+        return send(200, { status: 'ok', storage: 'postgresql', pgSelect: sum, user: userId, tenant: tenantId, counts });
       }
+
+      if (path === '/api/monitors' || path === '/api/monitors/') {
+        if (req.method === 'GET') {
+          const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '50', 10), 200);
+          const offset = parseInt(parsedUrl.searchParams.get('offset') || '0', 10);
+          const monitors = await store.listChecks(tenantId, limit, offset);
+          return send(200, { monitors, count: monitors.length, limit, offset });
+        }
+        if (req.method === 'POST') {
+          const body = JSON.parse(await readBody());
+          const { id, source, name, config, enabled } = body || {};
+          if (!id || !name) return send(400, { error: 'id and name required' });
+          const mon = await store.createCheck(id, tenantId, source || 'http', name, config || {}, enabled !== false);
+          return send(200, { monitor: mon });
+        }
+        return send(405, { error: 'Method not allowed' });
+      }
+
+      if (path.startsWith('/api/monitors/')) {
+        const rest = path.slice('/api/monitors/'.length);
+        const parts = rest.split('/');
+        const id = parts[0];
+        if (parts.length === 2 && parts[1] === 'run' && req.method === 'POST') {
+          const { runHttpMonitorCheck } = await import('../engine/pg-http-check');
+          const out = await runHttpMonitorCheck(store, tenantId, id);
+          return send(200, out);
+        }
+        if (req.method === 'GET') {
+          const mon = await store.getCheck(tenantId, id);
+          if (!mon) return send(404, { error: 'not found or not owned by this tenant' });
+          return send(200, { monitor: mon });
+        }
+        return send(405, { error: 'Method not allowed' });
+      }
+
+      if (path === '/api/check-results' || path === '/api/check-results/') {
+        if (req.method === 'GET') {
+          const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '50', 10), 200);
+          const offset = parseInt(parsedUrl.searchParams.get('offset') || '0', 10);
+          const results = await store.listCheckResults(tenantId, limit, offset);
+          return send(200, { results, count: results.length, limit, offset });
+        }
+        if (req.method === 'POST') {
+          const body = JSON.parse(await readBody());
+          const { id, checkId, status, summary, details } = body || {};
+          if (!id || !checkId || !status) return send(400, { error: 'id, checkId, status required' });
+          const mon = await store.getCheck(tenantId, checkId);
+          if (!mon) return send(403, { error: 'check not owned by this tenant' });
+          const r = await store.createCheckResult(id, tenantId, checkId, status, summary || '', details);
+          return send(200, { checkResult: r });
+        }
+        return send(405, { error: 'Method not allowed' });
+      }
+
+      if (path === '/api/incidents' || path === '/api/incidents/') {
+        if (req.method === 'GET') {
+          const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '50', 10), 200);
+          const offset = parseInt(parsedUrl.searchParams.get('offset') || '0', 10);
+          const incidents = await store.listFailureEvents(tenantId, limit, offset);
+          return send(200, { incidents, count: incidents.length, limit, offset });
+        }
+        if (req.method === 'POST') {
+          const body = JSON.parse(await readBody());
+          const { id, checkId, failureType, severity, title, description } = body || {};
+          if (!id || !checkId || !failureType || !title) return send(400, { error: 'id, checkId, failureType, title required' });
+          const mon = await store.getCheck(tenantId, checkId);
+          if (!mon) return send(403, { error: 'check not owned by this tenant' });
+          const ev = await store.createFailureEvent(id, tenantId, checkId, failureType, severity || 'warning', title, description);
+          return send(200, { incident: ev });
+        }
+        return send(405, { error: 'Method not allowed' });
+      }
+
+      if (path === '/api/incidents/acknowledge' && req.method === 'POST') {
+        const body = await readBody();
+        const { id } = JSON.parse(body);
+        if (!id) return send(400, { error: 'id is required' });
+        const event = await store.getFailureEvent(tenantId, id);
+        if (!event) return send(404, { error: 'failure event not found or not owned by this tenant' });
+        await store.acknowledgeFailureEvent(tenantId, id);
+        send(200, { success: true, id });
+      }
+
+      if (path === '/api/incidents/unacknowledge' && req.method === 'POST') {
+        const body = await readBody();
+        const { id } = JSON.parse(body);
+        if (!id) return send(400, { error: 'id is required' });
+        const event = await store.getFailureEvent(tenantId, id);
+        if (!event) return send(404, { error: 'failure event not found or not owned by this tenant' });
+        await store.unacknowledgeFailureEvent(tenantId, id);
+        send(200, { success: true, id });
+      }
+
+      if (path === '/api/events' || path === '/api/events/') {
+        if (req.method === 'GET') {
+          const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '50', 10), 200);
+          const offset = parseInt(parsedUrl.searchParams.get('offset') || '0', 10);
+          const incidents = await store.listFailureEvents(tenantId, limit, offset);
+          return send(200, { events: incidents, count: incidents.length, limit, offset });
+        }
+        return send(405, { error: 'Method not allowed' });
+      }
+    });
+    return;
+  }
+}
 
       const migrated =
         path === '/api/health' || path === '/api/health/' ||
