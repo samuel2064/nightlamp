@@ -68,6 +68,11 @@ async function main() {
   let exitCode = 0;
   let output = '';
 
+  // Dev-auth is imported by pg-integration.test.ts; require explicit secret
+  if (!process.env.NIGHTLAMP_DEV_AUTH_SECRET) {
+    process.env.NIGHTLAMP_DEV_AUTH_SECRET = 'test-secret-do-not-use-in-production';
+  }
+
   try {
     // Run mocha programmatically via Node (avoids shell path issues on Windows)
     await new Promise((resolve, reject) => {
