@@ -497,3 +497,91 @@ describe('NOC-434 the deploy workflow waits for the deploy before the storage ga
     );
   });
 });
+
+describe('NOC-444 the frontend deploy is pinned to the pushed commit and waited on', () => {
+  const yaml = fs.readFileSync(WORKFLOW, 'utf8');
+
+  it('triggers the frontend deploy with the shipped pin+wait script instead of an unpinned POST', () => {
+    const job = extractJob(yaml, 'deploy-frontend');
+    assert.ok(
+      job.includes('node scripts/render-deploy.mjs'),
+      'the frontend deploy job does not run the shipped render-deploy script'
+    );
+    assert.ok(
+      job.includes('--service-id "$SERVICE_ID"'),
+      'the frontend deploy job does not name the frontend service to the script'
+    );
+    assert.ok(
+      job.includes('--commit "$GITHUB_SHA"'),
+      'the frontend deploy job does not pin the deploy to the pushed commit'
+    );
+    assert.ok(
+      job.includes('id: render_deploy'),
+      'the frontend deploy step has no id, so its deploy facts cannot be published'
+    );
+    assert.ok(
+      !job.includes("-d '{}'"),
+      'the frontend deploy job still fires an unpinned deploy'
+    );
+    assert.ok(
+      !job.includes('api.render.com'),
+      'the frontend deploy job still calls the provider directly instead of waiting on the deploy'
+    );
+  });
+
+  it('checks out the repository and sets up node in the frontend deploy job', () => {
+    const job = extractJob(yaml, 'deploy-frontend');
+    assert.ok(
+      job.includes('actions/checkout@v4'),
+      'the frontend deploy job has no checkout, so the shipped script is not on disk'
+    );
+    assert.ok(
+      job.includes('actions/setup-node@v4'),
+      'the frontend deploy job has no setup-node step, so the node runtime is not pinned'
+    );
+  });
+
+  it('gives the frontend deploy job a budget that outlasts the script wait', () => {
+    const job = extractJob(yaml, 'deploy-frontend');
+    const budget = job.match(/timeout-minutes:\s*(\d+)/);
+    assert.ok(budget, 'the frontend deploy job has no budget for the wait');
+    const minutes = Number(budget[1]);
+    assert.strictEqual(
+      minutes,
+      150,
+      `the frontend deploy job budget is ${minutes} minutes, not the 150 the backend job uses`
+    );
+    assert.ok(
+      minutes > 8400 / 60,
+      `the job budget (${minutes}min) does not outlast the script wait budget (8400s), so a slow healthy deploy reads as a failure`
+    );
+  });
+
+  it('publishes the frontend deploy facts as job outputs', () => {
+    const job = extractJob(yaml, 'deploy-frontend');
+    assert.ok(
+      job.includes('deploy_id: ${{ steps.render_deploy.outputs.deploy_id }}'),
+      'the frontend deploy job does not publish the proved deploy id as an output'
+    );
+    assert.ok(
+      job.includes('deploy_commit: ${{ steps.render_deploy.outputs.deploy_commit }}'),
+      'the frontend deploy job does not publish the proved deploy commit as an output'
+    );
+    assert.ok(
+      job.includes('deploy_status: ${{ steps.render_deploy.outputs.deploy_status }}'),
+      'the frontend deploy job does not publish the proved deploy status as an output'
+    );
+  });
+
+  it('names the frontend deploy id in the failure alert', () => {
+    const job = extractJob(yaml, 'alert-on-failure');
+    assert.ok(
+      job.includes("needs['deploy-frontend'].outputs.deploy_id"),
+      'the alert job does not read the frontend deploy id from the frontend deploy job'
+    );
+    assert.ok(
+      job.includes('${FRONTEND_DEPLOY_ID:-unknown}'),
+      'the alert does not carry the frontend deploy id as its own evidence'
+    );
+  });
+});
