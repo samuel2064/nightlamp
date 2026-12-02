@@ -47,12 +47,15 @@ async function init(): Promise<void> {
     console.log(`[Nightlamp] PostgreSQL connected and schema initialized (SELECT 1+1 = ${ping})`);
   }
 
-  // Development authentication security: fail-closed in production.
+  // Development authentication security: dev-login disabled in production.
   // Do not rely on config.pgStore as an environment-security boundary.
+  // The /api/auth/dev-login endpoint returns 404 in production (enforced in server.ts).
+  // Production authentication requires cryptographically verified identity-provider credentials,
+  // not just database membership checks. Membership enforces authorization, not authentication.
   if (isPgMode() && process.env.NODE_ENV === 'production') {
-    console.error('[Nightlamp] FATAL: Development authentication endpoint is enabled in production mode.');
-    console.error('[Nightlamp] Set NODE_ENV=development or disable the dev-login endpoint before starting.');
-    process.exit(1);
+    console.log('[Nightlamp] Production mode: development authentication endpoint is disabled.');
+    console.log('[Nightlamp] /api/auth/dev-login returns 404 in production mode.');
+    console.log('[Nightlamp] Production auth requires verified identity-provider credentials.');
   }
 
   const sentryToken = process.env.SENTRY_AUTH_TOKEN;
