@@ -154,14 +154,19 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
 
       // Dev login: issues a signed token ONLY if a server-side membership
       // (userId, tenantId) already exists in PostgreSQL.
-      // Development authentication requires BOTH:
+      // Development authentication requires ALL THREE:
       //   1. NODE_ENV is not 'production'
-      //   2. NIGHTLAMP_DEV_AUTH_SECRET is explicitly set
-      // Without an explicit secret, dev-login cannot issue tokens — it is
-      // not silently usable in any publicly reachable environment.
+      //   2. NIGHTLAMP_DEV_AUTH_ENABLED=true (explicit opt-in)
+      //   3. NIGHTLAMP_DEV_AUTH_SECRET is set (no default)
+      // Without all three, dev-login returns 404. Development identity
+      // simulation is isolated to test-only fixtures and cannot be exposed
+      // through staging, preview, or production application routes.
       if (path === '/api/auth/dev-login' && req.method === 'POST') {
         if (process.env.NODE_ENV === 'production') {
           return send(404, { error: 'development authentication not available in production' });
+        }
+        if (process.env.NIGHTLAMP_DEV_AUTH_ENABLED !== 'true') {
+          return send(404, { error: 'development authentication not enabled' });
         }
         if (!process.env.NIGHTLAMP_DEV_AUTH_SECRET) {
           return send(404, { error: 'development authentication not configured' });
@@ -180,14 +185,19 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
       }
 
       const migrated =
-        path === '/api/health' || path === '/api/health/' ||
-        path === '/api/monitors' || path === '/api/monitors/' ||
-        path.startsWith('/api/monitors/') ||
-        path === '/api/check-results' || path === '/api/check-results/' ||
-        path === '/api/incidents' || path === '/api/incidents/' ||
-        path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' ||
-        path === '/api/events' || path === '/api/events/' ||
-        path === '/api/webhooks/clerk';
+              path === '/api/health' || path === '/api/health/' ||
+              path === '/api/monitors' || path === '/api/monitors/' ||
+              path.startsWith('/api/monitors/') ||
+              path === '/api/check-results' || path === '/api/check-results/' ||
+              path === '/api/incidents' || path === '/api/incidents/' ||
+              path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' ||
+              path === '/api/events' || path === '/api/events/' ||
+              path === '/api/webhooks/clerk' ||
+              path === '/api/alerting/channels' || path === '/api/alerting/channels/' ||
+              path.startsWith('/api/alerting/channels/') ||
+              path === '/api/alerting/rules' || path === '/api/alerting/rules/' ||
+              path.startsWith('/api/alerting/rules/') ||
+              path === '/api/alerting/log' || path === '/api/alerting/log/';
 
       if (path.startsWith('/api/') && !migrated) {
         send(503, { error: 'endpoint not supported in postgresql mode', path });
@@ -205,9 +215,9 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
 
           // --- Development authentication (non-production only) ---
           // HMAC-signed dev token + server-side PG membership check.
-          // Requires NIGHTLAMP_DEV_AUTH_SECRET to be explicitly set.
+          // Requires NIGHTLAMP_DEV_AUTH_ENABLED=true AND NIGHTLAMP_DEV_AUTH_SECRET.
           // Never available in production — production always uses Clerk verifyToken.
-          if (process.env.NODE_ENV !== 'production' && process.env.NIGHTLAMP_DEV_AUTH_SECRET) {
+          if (process.env.NODE_ENV !== 'production' && process.env.NIGHTLAMP_DEV_AUTH_ENABLED === 'true' && process.env.NIGHTLAMP_DEV_AUTH_SECRET) {
             const devResult = await verifyDevRequest(req, store);
             if (devResult.identity) {
               userId = devResult.identity.userId;
@@ -348,6 +358,78 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
             }
             return send(405, { error: 'Method not allowed' });
           }
+          // ---- PG-mode alerting routes (tenant-scoped, PostgreSQL-backed) ----
+          if (path === '/api/alerting/channels' || path === '/api/alerting/channels/') {
+            if (req.method === 'POST') {
+              const body = JSON.parse(await readBody());
+              const { name, type, config } = body || {};
+              if (!name || !type || !config) return send(400, { error: 'name, type, and config are required' });
+              if (!['slack', 'email', 'pagerduty', 'in-app-websocket'].includes(type)) {
+                return send(400, { error: 'type must be slack, email, pagerduty, or in-app-websocket' });
+              }
+              const id = uuidv4();
+              await store.createAlertChannel(id, tenantId, name, type, config, true);
+              return send(200, { success: true, id, name, type });
+            }
+            const channels = await store.listAlertChannels(tenantId);
+            return send(200, { channels, count: channels.length });
+          }
+
+          if (path.startsWith('/api/alerting/channels/') && req.method === 'DELETE') {
+            const channelId = path.split('/').pop();
+            if (!channelId) return send(400, { error: 'Channel ID required' });
+            await store.deleteAlertChannel(tenantId, channelId);
+            return send(200, { success: true });
+          }
+
+          if (path.startsWith('/api/alerting/channels/') && req.method === 'PUT') {
+            const channelId = path.split('/').pop();
+            if (!channelId) return send(400, { error: 'Channel ID required' });
+            const body = JSON.parse(await readBody());
+            const { name, config, enabled } = body || {};
+            const ch = await store.updateAlertChannel(tenantId, channelId, { name, config, enabled });
+            if (!ch) return send(404, { error: 'channel not found or not owned by this tenant' });
+            return send(200, { success: true });
+          }
+
+          if (path === '/api/alerting/rules' || path === '/api/alerting/rules/') {
+            if (req.method === 'POST') {
+              const body = JSON.parse(await readBody());
+              const { name, channelId, failureTypes, minSeverity } = body || {};
+              if (!name || !channelId || !failureTypes) return send(400, { error: 'name, channelId, and failureTypes are required' });
+              const ch = await store.getAlertChannel(tenantId, channelId);
+              if (!ch) return send(400, { error: 'channel not found or not owned by this tenant' });
+              const id = uuidv4();
+              await store.createAlertRule(id, tenantId, name, channelId, failureTypes, minSeverity || 'info', true);
+              return send(200, { success: true, id, name, channelId, failureTypes, minSeverity: minSeverity || 'info' });
+            }
+            const rules = await store.listAlertRules(tenantId);
+            return send(200, { rules, count: rules.length });
+          }
+
+          if (path.startsWith('/api/alerting/rules/') && req.method === 'DELETE') {
+            const ruleId = path.split('/').pop();
+            if (!ruleId) return send(400, { error: 'Rule ID required' });
+            await store.deleteAlertRule(tenantId, ruleId);
+            return send(200, { success: true });
+          }
+
+          if (path.startsWith('/api/alerting/rules/') && req.method === 'PUT') {
+            const ruleId = path.split('/').pop();
+            if (!ruleId) return send(400, { error: 'Rule ID required' });
+            const body = JSON.parse(await readBody());
+            const { name, channelId, failureTypes, minSeverity, enabled } = body || {};
+            const rule = await store.updateAlertRule(tenantId, ruleId, { name, channelId, failureTypes, minSeverity, enabled });
+            if (!rule) return send(404, { error: 'rule not found or not owned by this tenant' });
+            return send(200, { success: true });
+          }
+
+          if (path === '/api/alerting/log' || path === '/api/alerting/log/') {
+            const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '50', 10), 200);
+            const offset = parseInt(parsedUrl.searchParams.get('offset') || '0', 10);
+            const deliveries = await store.listAlertDeliveries(tenantId, limit, offset);
+            return send(200, { logs: deliveries, count: deliveries.length, limit, offset });
+          }
         });
         return;
       }
@@ -355,6 +437,14 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
 
 
     try {
+      if (config.pgStore) {
+        if (path.startsWith('/api/alerting/')) {
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'endpoint not supported in postgresql mode via legacy sql.js', path }));
+          return;
+        }
+      }
+
       if (path === '/api/performance/latency' || path === '/api/performance/latency/') {
         res.end(JSON.stringify({ latency: latencyTracker.summary() }));
         return;

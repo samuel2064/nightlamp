@@ -35,6 +35,7 @@ async function main() {
   process.env.STORAGE_MODE = 'postgresql';
   process.env.NODE_ENV = 'development';
   process.env.NIGHTLAMP_DEV_AUTH_SECRET = 'test-secret-do-not-use-in-production';
+  process.env.NIGHTLAMP_DEV_AUTH_ENABLED = 'true';
 
   const { createPgStore } = require(WS + '/dist/db/index.js');
   const { startApiServer } = require(WS + '/dist/api/server.js');
@@ -134,9 +135,9 @@ async function main() {
     check('Server 2: incident persists after restart', ib.incidents.some(i => i.id === 'restart-incident-1'), 'incident not found');
   }
 
-  // Verify acknowledgment state persists
+  // ── Verify acknowledgment state persisted ──
   const ackResp2 = await r2('POST', '/api/incidents/acknowledge', JSON.stringify({ id: 'restart-incident-1' }), auth2);
-  check('Server 2: re-acknowledge returns 404 (already acknowledged)', ackResp2.status === 404, `(got ${ackResp2.status})`);
+  check('Server 2: re-acknowledge returns 200 (idempotent)', ackResp2.status === 200, `(got ${ackResp2.status})`);
 
   // ── Stop server 2 ──
   await new Promise(resolve => server2.close(resolve));

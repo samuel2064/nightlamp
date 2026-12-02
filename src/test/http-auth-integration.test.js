@@ -34,6 +34,7 @@ async function main() {
   process.env.STORAGE_MODE = 'postgresql';
   process.env.NODE_ENV = 'development';
   process.env.NIGHTLAMP_DEV_AUTH_SECRET = 'test-secret-do-not-use-in-production';
+  process.env.NIGHTLAMP_DEV_AUTH_ENABLED = 'true';
 
   const { createPgStore } = require(WS + '/dist/db/index.js');
   const { startApiServer } = require(WS + '/dist/api/server.js');

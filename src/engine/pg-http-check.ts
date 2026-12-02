@@ -1,15 +1,17 @@
 import { v4 as uuidv4 } from 'uuid';
 import { classifyFailure } from '../classifier';
 import type { PgStore } from '../db/pg-store';
+import { PgAlertEvaluator } from '../alerting/pg-evaluator';
 
 // Runs a real HTTP monitoring check for a monitor and persists the result
 // (and any failure event) to PostgreSQL. Uses the application's own
 // classifyFailure() so detection logic is the real engine path.
+// Automatically triggers alert evaluation when failure events are created.
 export async function runHttpMonitorCheck(
   store: PgStore,
   tenantId: string,
   checkId: string
-): Promise<{ checkResult: any; failureEvents: any[] }> {
+): Promise<{ checkResult: any; failureEvents: any[]; alertDeliveries: any[] }> {
   const mon: any = await store.getCheck(tenantId, checkId);
   if (!mon) throw new Error('monitor not found for this tenant');
   const url = mon.config?.url;
@@ -61,5 +63,22 @@ export async function runHttpMonitorCheck(
     persisted.push(saved);
   }
 
-  return { checkResult, failureEvents: persisted };
+  // Automatic alert evaluation: trigger notifications for failure events.
+  const evaluator = new PgAlertEvaluator(store);
+  const alertDeliveries: any[] = [];
+  for (const ev of persisted) {
+    const result = await evaluator.evaluateAndNotify({
+      tenantId,
+      failureType: ev.failure_type,
+      severity: ev.severity,
+      title: ev.title,
+      description: ev.description,
+      detectedAt: ev.detected_at,
+      checkId,
+      eventId: ev.id,
+    });
+    alertDeliveries.push(...result.deliveries);
+  }
+
+  return { checkResult, failureEvents: persisted, alertDeliveries };
 }

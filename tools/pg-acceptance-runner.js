@@ -72,6 +72,9 @@ async function main() {
   if (!process.env.NIGHTLAMP_DEV_AUTH_SECRET) {
     process.env.NIGHTLAMP_DEV_AUTH_SECRET = 'test-secret-do-not-use-in-production';
   }
+  if (!process.env.NIGHTLAMP_DEV_AUTH_ENABLED) {
+    process.env.NIGHTLAMP_DEV_AUTH_ENABLED = 'true';
+  }
 
   try {
     // Run mocha programmatically via Node (avoids shell path issues on Windows)
