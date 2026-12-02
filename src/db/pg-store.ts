@@ -247,4 +247,8 @@ export class PgStore {
       [tenantId, id]
     );
   }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
 }

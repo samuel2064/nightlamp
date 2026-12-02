@@ -21,13 +21,14 @@
 
 const { Pool } = require('pg');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 
 // Resolve paths relative to the nightlamp workspace
 const workspace = path.resolve(path.join(__dirname, '..'));
 const pgTestPath = path.join(workspace, 'src/test/pg-integration.test.ts');
+const mochaBin = path.join(workspace, 'node_modules/.bin/mocha.cmd');
 const CONN_STRING = process.env.PG_TEST_CONNECTION_STRING ||
-  'postgres://postgres:***@localhost:5432/nightlamp_test';
+  'postgres://testuser@127.0.0.1:5433/nightlamp_test';
 
 async function checkPgReachable(CONN_STRING) {
   try {
@@ -63,18 +64,36 @@ async function main() {
   // Key mocha options:
   //   --forbid-pending: Fail if any test is skipped (this.skip())
   //   --fail-early:     Stop on first test failure
-  const mochaCommand = `npx mocha --require ts-node/register --timeout 10000 --forbid-pending --fail-zero --fail-early "${pgTestPath}"`;
-
+  //   --fail-zero:      Fail if zero tests pass
   let exitCode = 0;
   let output = '';
 
   try {
-    output = execSync(mochaCommand, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
-    console.log(output);
+    // Run mocha programmatically via Node (avoids shell path issues on Windows)
+    await new Promise((resolve, reject) => {
+      const Mocha = require(path.join(workspace, 'node_modules/mocha'));
+      require('ts-node/register');
+      const mocha = new Mocha({
+        require: 'ts-node/register',
+        timeout: 10000,
+        forbidPending: true,
+        failZero: true,
+        failEarly: true,
+      });
+      mocha.addFile(pgTestPath);
+      mocha.run(failures => {
+        if (failures > 0) {
+          console.error(`\n${failures} PostgreSQL acceptance test(s) FAILED.`);
+          reject(new Error(`${failures} test(s) failed`));
+        } else {
+          console.log('\nAll PostgreSQL acceptance tests PASSED.');
+          resolve();
+        }
+      });
+    });
   } catch (e) {
-    // mocha exits with nonzero when tests fail, are skipped, or forbid-pending triggers
     exitCode = 1;
-    output = e.stdout || e.stderr || 'Unknown error running PostgreSQL acceptance tests';
+    output = e.message || 'Unknown error running PostgreSQL acceptance tests';
     console.error('PostgreSQL acceptance tests FAILED:');
     console.error(output);
   }
