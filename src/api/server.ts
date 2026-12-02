@@ -25,6 +25,7 @@ import { createPlaybookEngine } from '../playbook/engine';
 import { appRouter, createTRPCContext } from './trpc';
 import type { PgStore } from '../db/pg-store';
 import { verifyToken } from '@clerk/nextjs/server';
+import { verifyRequest as verifyDevRequest } from '../auth/dev-auth';
 
 export interface ApiConfig {
   port: number;
@@ -153,11 +154,17 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
 
       // Dev login: issues a signed token ONLY if a server-side membership
       // (userId, tenantId) already exists in PostgreSQL.
+      // Development authentication requires BOTH:
+      //   1. NODE_ENV is not 'production'
+      //   2. NIGHTLAMP_DEV_AUTH_SECRET is explicitly set
+      // Without an explicit secret, dev-login cannot issue tokens — it is
+      // not silently usable in any publicly reachable environment.
       if (path === '/api/auth/dev-login' && req.method === 'POST') {
-        // Development authentication is explicitly disabled in production.
-        // Do not rely on config.pgStore as an environment-security boundary.
         if (process.env.NODE_ENV === 'production') {
           return send(404, { error: 'development authentication not available in production' });
+        }
+        if (!process.env.NIGHTLAMP_DEV_AUTH_SECRET) {
+          return send(404, { error: 'development authentication not configured' });
         }
         pgDone(async () => {
           const body = JSON.parse(await readBody());
@@ -192,22 +199,43 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
           const authHeader = req.headers['authorization'] as string | undefined;
           if (!authHeader || !authHeader.startsWith('Bearer ')) return send(401, { error: 'unauthenticated' });
           const token = authHeader.slice('Bearer '.length).trim();
-          let payload: any;
-          try {
-            payload = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY });
-          } catch {
-            return send(401, { error: 'unauthenticated' });
+
+          let userId: string | undefined;
+          let tenantId: string | undefined;
+
+          // --- Development authentication (non-production only) ---
+          // HMAC-signed dev token + server-side PG membership check.
+          // Requires NIGHTLAMP_DEV_AUTH_SECRET to be explicitly set.
+          // Never available in production — production always uses Clerk verifyToken.
+          if (process.env.NODE_ENV !== 'production' && process.env.NIGHTLAMP_DEV_AUTH_SECRET) {
+            const devResult = await verifyDevRequest(req, store);
+            if (devResult.identity) {
+              userId = devResult.identity.userId;
+              tenantId = devResult.identity.tenantId;
+            }
           }
-          if (!payload || !payload.sub) return send(401, { error: 'unauthenticated' });
-          const userId = payload.sub;
-          const memberships = await store.listMemberships(userId);
-          if (memberships.length === 0) return send(403, { error: 'no tenant memberships for this user' });
-          let tenantId: string;
-          if (memberships.length === 1) {
-            tenantId = memberships[0].tenantId;
-          } else {
-            return send(400, { error: 'multiple tenant memberships — explicit tenant selection required' });
+
+          // --- Clerk authentication (always available) ---
+          if (!userId) {
+            let payload: any;
+            try {
+              payload = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY });
+            } catch {
+              return send(401, { error: 'unauthenticated' });
+            }
+            if (!payload || !payload.sub) return send(401, { error: 'unauthenticated' });
+            const clerkUserId = payload.sub;
+            userId = clerkUserId;
+            const memberships = await store.listMemberships(clerkUserId);
+            if (memberships.length === 0) return send(403, { error: 'no tenant memberships for this user' });
+            if (memberships.length === 1) {
+              tenantId = memberships[0].tenantId;
+            } else {
+              return send(400, { error: 'multiple tenant memberships — explicit tenant selection required' });
+            }
           }
+
+          if (!userId || !tenantId) return send(401, { error: 'unauthenticated' });
 
           if (path === '/api/health' || path === '/api/health/') {
             const sum = await store.ping();
@@ -238,8 +266,12 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
             const id = parts[0];
             if (parts.length === 2 && parts[1] === 'run' && req.method === 'POST') {
               const { runHttpMonitorCheck } = await import('../engine/pg-http-check');
-              const out = await runHttpMonitorCheck(store, tenantId, id);
-              return send(200, out);
+              try {
+                const out = await runHttpMonitorCheck(store, tenantId, id);
+                return send(200, out);
+              } catch (err: any) {
+                return send(404, { error: 'monitor not found or not owned by this tenant' });
+              }
             }
             if (req.method === 'GET') {
               const mon = await store.getCheck(tenantId, id);
