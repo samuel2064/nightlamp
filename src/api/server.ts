@@ -192,9 +192,14 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
           const authHeader = req.headers['authorization'] as string | undefined;
           if (!authHeader || !authHeader.startsWith('Bearer ')) return send(401, { error: 'unauthenticated' });
           const token = authHeader.slice('Bearer '.length).trim();
-          const result = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY });
-          if (result.errors) return send(401, { error: 'unauthenticated' });
-          const userId = result.data.sub;
+          let payload: any;
+          try {
+            payload = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY });
+          } catch {
+            return send(401, { error: 'unauthenticated' });
+          }
+          if (!payload || !payload.sub) return send(401, { error: 'unauthenticated' });
+          const userId = payload.sub;
           const memberships = await store.listMemberships(userId);
           if (memberships.length === 0) return send(403, { error: 'no tenant memberships for this user' });
           let tenantId: string;
