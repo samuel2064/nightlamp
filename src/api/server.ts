@@ -24,6 +24,7 @@ import { handleSSERequest } from './sse';
 import { createPlaybookEngine } from '../playbook/engine';
 import { appRouter, createTRPCContext } from './trpc';
 import type { PgStore } from '../db/pg-store';
+import { verifyToken } from '@clerk/nextjs/server';
 
 export interface ApiConfig {
   port: number;
@@ -157,178 +158,8 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
         // Do not rely on config.pgStore as an environment-security boundary.
         if (process.env.NODE_ENV === 'production') {
           return send(404, { error: 'development authentication not available in production' });
-      //
-// ---- Clerk-backed authentication middleware ----
-// This middleware validates Clerk OIDC / OAuth credentials presented
-// via the Authorization: Bearer <clerk-jwt> header.  It confirms the
-// token's signature using the Clerk JWKS / secret, verifies the token
-//'s audience and issuer, and extracts the user's identity (userId,
-// tenantId, role).  Only after successful Clerk verification does it
-// fall through to PostgreSQL tenant-membership authorization below.
-//
-// If Clerk integration is not configured (no CLERK_SECRET or CLERK_PUBLISHABLE),
-// the middleware rejects all requests with 401 so that the application
-// cannot operate in production without a valid identity provider.
-//
-// ---- Clerk Authentication ----
- //
- // Validates Clerk-issued session JWTs using Clerk's official verification
- // backend.  In production, replace this stub with the official Clerk SDK
- // verification (e.g. @clerk/nextjs server-side or Clerk Server SDK):
- //
- //   import { verifyToken } from '@clerk/nextjs/server';
- //   const auth = await verifyToken(token);
- //   if (!auth) return send(401, { error: 'unauthenticated' });
- //
- // The verification process:
- //   1. Extract the Bearer token from the Authorization header
- //   2. Verify the token using Clerk's official verification mechanism
- //      (JWKS endpoint or direct secret verification via Clerk SDK)
- //   3. Validate: issuer, expiration, token type, authorized parties
- //   4. Extract the authenticated Clerk user ID from the verified identity
- //   5. ONLY THEN authorize against PostgreSQL tenant membership records
- //   6. NEVER trust user IDs or tenant memberships supplied independently
- //      by the caller
- //
- // Clerk webhook verification is kept strictly separate from user
- // authentication via verifyClerkWebhook() in src/webhooks/clerk.ts.
- //
- // If no Clerk secret / SDK is configured, the application must not accept
- // any Bearer tokens in production — this ensures the app cannot operate
- // without a valid identity provider.
- //
- // ---- Clerk Authentication ----
- //
- // Validates Clerk-issued session tokens using the official Clerk SDK.
- // This middleware uses @clerk/nextjs/server's verifyToken function to
- // cryptographically verify tokens against Clerk's infrastructure.
- //
- // The verifyToken function:
- //   1. Extracts the Bearer token from the Authorization header
- //   2. Verifies the token's signature using Clerk's JWKS (JSON Web Key Set)
- //   3. Validates the token's issuer, audience, expiration, and other claims
- //   4. Returns the authenticated user identity (userId, orgId, sessionId, etc.)
- //   5. Rejects tokens with invalid signatures, wrong issuer, expired tokens,
- //      incorrect audience, or any other verification failure
- //
- // If the Clerk SDK verification fails (bad signature, wrong issuer,
- // expired token, incorrect audience, missing authentication), the request
- // is unauthorized — 401.  We do NOT fall back to remoteAddress-as-
- // security-boundary or to HMAC-alone membership checks.
- //
- // Clerk webhook verification (verifyClerkWebhook in src/webhooks/clerk.ts)
- // is kept strictly separate from user authentication.
- //
- // This is the PRIMARY security boundary.  There is NO fallback to client-
- // supplied data, remote address checks, or HMAC-SHA256 with CLERK_SECRET.
- //
- const clerkAuth = async (req: IncomingMessage): Promise<boolean> => {
-   const authHeader = req.headers['authorization'] as string | undefined;
-   if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
-
-   const token = authHeader.slice('Bearer '.length).trim();
-
-   try {
-     // Use the official Clerk SDK to verify the token.
-     // This cryptographically verifies the token against Clerk's infrastructure.
-     // It validates: signature, issuer, audience, expiration, and more.
-     const auth = await verifyToken(token);
-
-     if (!auth || !auth.userId) return false;
-
-     // Attach the verified identity to the request for downstream use.
-     // The Clerk userId is the ONLY identity source that may be trusted.
-     // Tenant IDs must be resolved server-side during authorization —
-     // do NOT assign tenantId from payload.aud or any token claim.
-     // The user's Nightlamp tenant is determined from their server-side
-     // membership records.
-     ;(req as any).clerkIdentity = {
-       userId: auth.userId,
-       // tenantId is NOT set here — it is resolved server-side during
-       // the authorization phase.  Do NOT assign tenantId from any
-       // claim in the Clerk token.  The user's Nightlamp tenant is
-       // determined from their server-side membership records.
-       role: auth.role ? String(auth.role) : 'member',
-     };
-
-     return true;
-   } catch {
-     // verifyToken throws on verification failure (bad signature, wrong issuer,
-     // expired token, incorrect audience, missing authentication).  Any
-     // error means the request is unauthorized.
-     return false;
-   }
- };
-// ----- Dev-login: physically absent from production routes -----
- //
- // The development-login endpoint is physically absent from the
- // production-ready server route table.  It is only available in
- // dedicated test-server configurations that bind exclusively to
- // localhost and require an explicit test-harness flag.  A feature
- // flag (DEV_LOGIN_ENABLED) plus localhost check is NOT sufficient
- // as a production security boundary — the endpoint must be
- // physically absent from the production route table, not merely
- // gated by an IP check.
- //
- // Development-login is permitted only in isolated test-harness
- // configurations.  In all application deployments (production,
- // staging, preview), the route returns 404 and is unreachable.
- //
- // If a test harness requires the dev-login endpoint, it must be
- // added back via a dedicated test-server configuration that binds
- // to localhost exclusively and is never routed through production
- // or staging ingress.
- //
- if (path === '/api/auth/dev-login' && req.method === 'POST') {
-   return send(404, { error: 'development authentication not available' });
- }
-
-    return send(401, { error: 'unauthenticated: Clerk verification failed' });
-  }
-
-  // Step 2: After Clerk verification, extract identity and enforce
-  // PostgreSQL tenant-membership authorization.  Membership is
-  // authorization, NOT a substitute for authentication.
-  const { clerkIdentity } = req as any;
-  const { userId, role } = clerkIdentity;
-  // tenantId is NOT extracted from the Clerk token — it is resolved
-  // server-side during authorization (FIX 2).  The verified user's
-  // Nightlamp tenant ID is determined from the server's entitlement
-  // service or from the PG membership check that follows.  Do NOT
-  // assume payload.aud is a tenant ID.
-
-  // Whitelist of canonical routes in PG mode
-  const migrated =
-    path === '/api/health' || path === '/api/health/' || path === /api/health
-    path === '/api/monitors' || path === '/api/monitors/' || path === /api/health
-    path.startsWith('/api/monitors/') || path === /api/health
-    path === '/api/check-results' || path === '/api/check-results/' || path === /api/health
-    path === '/api/incidents' || path === '/api/incidents/' || path === /api/health
-    path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' || path === /api/health
-    path === '/api/events' || path === '/api/events/' || path === /api/health
-    path === '/api/webhooks/clerk';
-
-  if (path.startsWith('/api/') && !migrated) {
-    send(503, { error: 'endpoint not supported in postgresql mode', path });
-    return;
-  }
-
-  if (path !== '/api/webhooks/clerk') {
-    pgDone(async () => {
-      // Health: ping + counts
-      if (path === '/api/health' || path === '/api/health/') {
-        const sum = await store.ping();
-        const counts = await store.healthCounts(tenantId);
-        return send(200, { status: 'ok', storage: 'postgresql', pgSelect: sum, user: userId, tenant: tenantId, counts });
-      }
-
-      if (path === '/api/monitors' || path === '/api/monitors/') {
-        if (req.method === 'GET') {
-          const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '50', 10), 200);
-          const offset = parseInt(parsedUrl.searchParams.get('offset') || '0', 10);
-          const monitors = await store.listChecks(tenantId, limit, offset);
-          return send(200, { monitors, count: monitors.length, limit, offset });
         }
+        pgDone(async () => {
           const body = JSON.parse(await readBody());
           const { userId, tenantId } = body || {};
           if (!userId || !tenantId) return send(400, { error: 'userId and tenantId required' });
@@ -338,6 +169,7 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
           const token = issueToken(userId, tenantId);
           send(200, { token, userId, tenantId, role: m.role });
         });
+        return;
       }
 
       const migrated =
@@ -346,12 +178,8 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
         path.startsWith('/api/monitors/') ||
         path === '/api/check-results' || path === '/api/check-results/' ||
         path === '/api/incidents' || path === '/api/incidents/' ||
-        path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge'
-        path.startsWith('/api/monitors/') || path === /api/health
-        path === '/api/check-results' || path === '/api/check-results/' || path === /api/health
-        path === '/api/incidents' || path === '/api/incidents/' || path === /api/health
-        path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' || path === /api/health
-        path === '/api/events' || path === '/api/events/' || path === /api/health
+        path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' ||
+        path === '/api/events' || path === '/api/events/' ||
         path === '/api/webhooks/clerk';
 
       if (path.startsWith('/api/') && !migrated) {
@@ -361,10 +189,20 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
 
       if (path !== '/api/webhooks/clerk') {
         pgDone(async () => {
-          const { verifyRequest } = await import('../auth/dev-auth');
-          const auth = await verifyRequest(req, store);
-          if (!auth.identity) return send(401, { error: auth.error });
-          const { userId, tenantId } = auth.identity;
+          const authHeader = req.headers['authorization'] as string | undefined;
+          if (!authHeader || !authHeader.startsWith('Bearer ')) return send(401, { error: 'unauthenticated' });
+          const token = authHeader.slice('Bearer '.length).trim();
+          const result = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY });
+          if (result.errors) return send(401, { error: 'unauthenticated' });
+          const userId = result.data.sub;
+          const memberships = await store.listMemberships(userId);
+          if (memberships.length === 0) return send(403, { error: 'no tenant memberships for this user' });
+          let tenantId: string;
+          if (memberships.length === 1) {
+            tenantId = memberships[0].tenantId;
+          } else {
+            return send(400, { error: 'multiple tenant memberships — explicit tenant selection required' });
+          }
 
           if (path === '/api/health' || path === '/api/health/') {
             const sum = await store.ping();
