@@ -18,15 +18,21 @@ export interface AuthIdentity {
 // The tenant is NOT taken from a client header; it is read from the verified
 // token and additionally confirmed against server-side membership in PG.
 //
-// NIGHTLAMP_DEV_AUTH_SECRET must be explicitly set; there is no default.
-// Without it, dev-login cannot issue tokens and all routes return 401/404.
+// Development authentication requires BOTH:
+//   1. NIGHTLAMP_DEV_AUTH_ENABLED=true (explicit opt-in)
+//   2. NIGHTLAMP_DEV_AUTH_SECRET is set (no default)
+// Without both, dev-login cannot issue tokens and all dev-auth routes return 404.
 // This prevents dev authentication from being silently usable in any
-// publicly reachable environment.
-const SECRET = process.env.NIGHTLAMP_DEV_AUTH_SECRET;
-if (!SECRET) {
-  throw new Error('NIGHTLAMP_DEV_AUTH_SECRET must be set for development authentication');
+// publicly reachable environment. Production must use Clerk verifyToken.
+// Env is read lazily at call time so the production server can start without
+// the development secret, and so test-only fixtures can opt in per-process.
+function devAuthConfig(): { enabled: boolean; secretBuf: Buffer | null } {
+  const secret = process.env.NIGHTLAMP_DEV_AUTH_SECRET;
+  return {
+    enabled: process.env.NIGHTLAMP_DEV_AUTH_ENABLED === 'true',
+    secretBuf: secret ? Buffer.from(secret) : null,
+  };
 }
-const SECRET_BUF: Buffer = Buffer.from(SECRET);
 const TTL_MS = 60 * 60 * 1000; // 1 hour
 
 function b64url(buf: Buffer): string {
@@ -39,10 +45,14 @@ function unb64url(s: string): Buffer {
 }
 
 function sign(payloadB64: string): string {
-  return b64url(crypto.createHmac('sha256', SECRET_BUF).update(payloadB64).digest());
+  const { secretBuf } = devAuthConfig();
+  if (!secretBuf) throw new Error('NIGHTLAMP_DEV_AUTH_SECRET is not set');
+  return b64url(crypto.createHmac('sha256', secretBuf).update(payloadB64).digest());
 }
 
 export function issueToken(userId: string, tenantId: string): string {
+  const { enabled, secretBuf } = devAuthConfig();
+  if (!enabled || !secretBuf) throw new Error('Development authentication is not enabled');
   const payload = { u: userId, t: tenantId, e: Date.now() + TTL_MS };
   const payloadB64 = b64url(Buffer.from(JSON.stringify(payload)));
   return `${payloadB64}.${sign(payloadB64)}`;
@@ -51,6 +61,10 @@ export function issueToken(userId: string, tenantId: string): string {
 // Verify a Bearer token and confirm membership server-side.
 // Returns the identity, or an error string.
 export async function verifyRequest(req: IncomingMessage, store: PgStore): Promise<{ identity?: AuthIdentity; error?: string }> {
+  const { enabled, secretBuf } = devAuthConfig();
+  if (!enabled || !secretBuf) {
+    return { error: 'development authentication is not enabled' };
+  }
   const header = req.headers['authorization'] as string | undefined;
   if (!header || !header.startsWith('Bearer ')) {
     return { error: 'missing or malformed Authorization header' };

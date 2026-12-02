@@ -2,6 +2,11 @@ import assert from 'assert';
 import { PgStore } from '../db/pg-store';
 import { issueToken, verifyRequest } from '../auth/dev-auth';
 
+// TEST-ONLY FIXTURE: development identity simulation is opt-in per process.
+// These env vars are set only inside this test file — never in production.
+process.env.NIGHTLAMP_DEV_AUTH_ENABLED = 'true';
+process.env.NIGHTLAMP_DEV_AUTH_SECRET = 'test-secret-do-not-use-in-production';
+
 // Automated PostgreSQL integration + authentication tests.
 // These run against the disposable local PostgreSQL instance
 // (PG_TEST_CONNECTION_STRING or default localhost nightlamp_test).
