@@ -5,7 +5,7 @@ import * as cron from 'node-cron';
 import { Database } from 'sql.js';
 import * as dotenv from 'dotenv';
 import { v4 as uuidv4 } from 'uuid';
-import { createDatabase, saveDatabase } from './db';
+import { createDatabase, saveDatabase, isPgMode, createPgStore, PgStore } from './db';
 import { SentryConfig, SentryIssue, UptimeRobotConfig, UptimeRobotMonitor, XConfig, buildAuthorizeUrl, postThread, verifyCredentials, refreshAccessToken, exchangeCodeForToken, parseLaunchThread } from './connectors';
 import { runSentryCheck, runUptimeRobotCheck } from './engine';
 import { createStripeClient } from './billing';
@@ -28,6 +28,7 @@ const PLAYBOOK_DIR = process.env.PLAYBOOK_DIR || './playbook';
 const API_PORT = parseInt(process.env.PORT || process.env.API_PORT || '3001', 10);
 
 let db: Database;
+let pgStore: PgStore | null = null;
 let sentryIssueCache: SentryIssue[] = [];
 let uptimeRobotMonitorCache: UptimeRobotMonitor[] = [];
 
@@ -36,6 +37,23 @@ async function init(): Promise<void> {
   db = await createDatabase(DB_PATH);
   setDb(db);
   initEngine();
+
+  // PostgreSQL is the system of record when STORAGE_MODE=postgresql.
+  // Connection/schema errors are fatal here — no silent SQLite fallback.
+  if (isPgMode()) {
+    console.log('[Nightlamp] STORAGE_MODE=postgresql — connecting to PostgreSQL...');
+    pgStore = await createPgStore();
+    const ping = await pgStore.ping();
+    console.log(`[Nightlamp] PostgreSQL connected and schema initialized (SELECT 1+1 = ${ping})`);
+  }
+
+  // Development authentication security: fail-closed in production.
+  // Do not rely on config.pgStore as an environment-security boundary.
+  if (isPgMode() && process.env.NODE_ENV === 'production') {
+    console.error('[Nightlamp] FATAL: Development authentication endpoint is enabled in production mode.');
+    console.error('[Nightlamp] Set NODE_ENV=development or disable the dev-login endpoint before starting.');
+    process.exit(1);
+  }
 
   const sentryToken = process.env.SENTRY_AUTH_TOKEN;
   const sentryOrg = process.env.SENTRY_ORG_SLUG;
@@ -112,10 +130,11 @@ async function init(): Promise<void> {
       stripeClient,
       stripeWebhookSecret,
       baseUrl,
+      pgStore: pgStore || undefined,
     });
     console.log(`[Nightlamp] Billing API configured (port ${API_PORT})`);
   } else {
-    startApiServer(db, { port: API_PORT });
+    startApiServer(db, { port: API_PORT, pgStore: pgStore || undefined });
     console.log(`[Nightlamp] API server started without billing (port ${API_PORT})`);
     console.log('[Nightlamp] Set STRIPE_SECRET_KEY to enable subscription billing');
   }

@@ -23,12 +23,14 @@ import { nodeHTTPRequestHandler } from '@trpc/server/adapters/node-http';
 import { handleSSERequest } from './sse';
 import { createPlaybookEngine } from '../playbook/engine';
 import { appRouter, createTRPCContext } from './trpc';
+import type { PgStore } from '../db/pg-store';
 
 export interface ApiConfig {
   port: number;
   stripeClient?: StripeClient;
   stripeWebhookSecret?: string;
   baseUrl?: string;
+  pgStore?: PgStore;
 }
 
 function buildEventsPayload(db: Database, params: URLSearchParams): { events: any[]; count: number; limit: number; offset: number } {
@@ -125,6 +127,184 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
       const elapsedNs = process.hrtime.bigint() - start;
       latencyTracker.record(path, Number(elapsedNs) / 1e6);
     });
+
+    // ---- PostgreSQL mode (STORAGE_MODE=postgresql): the CANONICAL monitor
+    // API is served from real PostgreSQL with server-verified authentication.
+    // Tenant identity comes from an HMAC-signed server token + PG membership,
+    // never from a client-supplied header. Unmigrated legacy sql.js routes are
+    // explicitly blocked (503) instead of silently writing to ephemeral SQLite.
+    if (config.pgStore) {
+      const store = config.pgStore;
+
+      const readBody = (): Promise<string> =>
+        new Promise((resolve) => {
+          let b = '';
+          req.on('data', (c) => (b += c));
+          req.on('end', () => resolve(b));
+        });
+      const send = (code: number, obj: any) => {
+        res.writeHead(code);
+        res.end(JSON.stringify(obj));
+      };
+      const pgDone = (fn: () => Promise<void>) => {
+        fn().catch((err: any) => send(500, { error: err.message }));
+      };
+
+      // Dev login: issues a signed token ONLY if a server-side membership
+      // (userId, tenantId) already exists in PostgreSQL.
+      if (path === '/api/auth/dev-login' && req.method === 'POST') {
+        // Development authentication is explicitly disabled in production.
+        // Do not rely on config.pgStore as an environment-security boundary.
+        if (process.env.NODE_ENV === 'production') {
+          return send(404, { error: 'development authentication not available in production' });
+        }
+        pgDone(async () => {
+          const body = JSON.parse(await readBody());
+          const { userId, tenantId } = body || {};
+          if (!userId || !tenantId) return send(400, { error: 'userId and tenantId required' });
+          const m = await store.isMember(userId, tenantId);
+          if (!m) return send(403, { error: 'no membership for this user/tenant' });
+          const { issueToken } = await import('../auth/dev-auth');
+          const token = issueToken(userId, tenantId);
+          send(200, { token, userId, tenantId, role: m.role });
+        });
+        return;
+      }
+
+      const migrated =
+        path === '/api/health' || path === '/api/health/' ||
+        path === '/api/monitors' || path === '/api/monitors/' ||
+        path.startsWith('/api/monitors/') ||
+        path === '/api/check-results' || path === '/api/check-results/' ||
+        path === '/api/incidents' || path === '/api/incidents/' ||
+        path === '/api/incidents/acknowledge' || path === '/api/incidents/unacknowledge' ||
+        path === '/api/events' || path === '/api/events/' ||
+        path === '/api/webhooks/clerk';
+
+      if (path.startsWith('/api/') && !migrated) {
+        send(503, { error: 'endpoint not supported in postgresql mode', path });
+        return;
+      }
+
+      if (path !== '/api/webhooks/clerk') {
+        pgDone(async () => {
+          const { verifyRequest } = await import('../auth/dev-auth');
+          const auth = await verifyRequest(req, store);
+          if (!auth.identity) return send(401, { error: auth.error });
+          const { userId, tenantId } = auth.identity;
+
+          if (path === '/api/health' || path === '/api/health/') {
+            const sum = await store.ping();
+            const counts = await store.healthCounts(tenantId);
+            return send(200, { status: 'ok', storage: 'postgresql', pgSelect: sum, user: userId, tenant: tenantId, counts });
+          }
+
+          if (path === '/api/monitors' || path === '/api/monitors/') {
+            if (req.method === 'GET') {
+              const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '50', 10), 200);
+              const offset = parseInt(parsedUrl.searchParams.get('offset') || '0', 10);
+              const monitors = await store.listChecks(tenantId, limit, offset);
+              return send(200, { monitors, count: monitors.length, limit, offset });
+            }
+            if (req.method === 'POST') {
+              const body = JSON.parse(await readBody());
+              const { id, source, name, config, enabled } = body || {};
+              if (!id || !name) return send(400, { error: 'id and name required' });
+              const mon = await store.createCheck(id, tenantId, source || 'http', name, config || {}, enabled !== false);
+              return send(200, { monitor: mon });
+            }
+            return send(405, { error: 'Method not allowed' });
+          }
+
+          if (path.startsWith('/api/monitors/')) {
+            const rest = path.slice('/api/monitors/'.length);
+            const parts = rest.split('/');
+            const id = parts[0];
+            if (parts.length === 2 && parts[1] === 'run' && req.method === 'POST') {
+              const { runHttpMonitorCheck } = await import('../engine/pg-http-check');
+              const out = await runHttpMonitorCheck(store, tenantId, id);
+              return send(200, out);
+            }
+            if (req.method === 'GET') {
+              const mon = await store.getCheck(tenantId, id);
+              if (!mon) return send(404, { error: 'not found or not owned by this tenant' });
+              return send(200, { monitor: mon });
+            }
+            return send(405, { error: 'Method not allowed' });
+          }
+
+          if (path === '/api/check-results' || path === '/api/check-results/') {
+            if (req.method === 'GET') {
+              const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '50', 10), 200);
+              const offset = parseInt(parsedUrl.searchParams.get('offset') || '0', 10);
+              const results = await store.listCheckResults(tenantId, limit, offset);
+              return send(200, { results, count: results.length, limit, offset });
+            }
+            if (req.method === 'POST') {
+              const body = JSON.parse(await readBody());
+              const { id, checkId, status, summary, details } = body || {};
+              if (!id || !checkId || !status) return send(400, { error: 'id, checkId, status required' });
+              const mon = await store.getCheck(tenantId, checkId);
+              if (!mon) return send(403, { error: 'check not owned by this tenant' });
+              const r = await store.createCheckResult(id, tenantId, checkId, status, summary || '', details);
+              return send(200, { checkResult: r });
+            }
+            return send(405, { error: 'Method not allowed' });
+          }
+
+          if (path === '/api/incidents' || path === '/api/incidents/') {
+            if (req.method === 'GET') {
+              const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '50', 10), 200);
+              const offset = parseInt(parsedUrl.searchParams.get('offset') || '0', 10);
+              const incidents = await store.listFailureEvents(tenantId, limit, offset);
+              return send(200, { incidents, count: incidents.length, limit, offset });
+            }
+            if (req.method === 'POST') {
+              const body = JSON.parse(await readBody());
+              const { id, checkId, failureType, severity, title, description } = body || {};
+              if (!id || !checkId || !failureType || !title) return send(400, { error: 'id, checkId, failureType, title required' });
+              const mon = await store.getCheck(tenantId, checkId);
+              if (!mon) return send(403, { error: 'check not owned by this tenant' });
+              const ev = await store.createFailureEvent(id, tenantId, checkId, failureType, severity || 'warning', title, description);
+              return send(200, { incident: ev });
+            }
+            return send(405, { error: 'Method not allowed' });
+          }
+
+          if (path === '/api/incidents/acknowledge' && req.method === 'POST') {
+            const body = await readBody();
+            const { id } = JSON.parse(body);
+            if (!id) return send(400, { error: 'id is required' });
+            const event = await store.getFailureEvent(tenantId, id);
+            if (!event) return send(404, { error: 'failure event not found or not owned by this tenant' });
+            await store.acknowledgeFailureEvent(tenantId, id);
+            send(200, { success: true, id });
+          }
+
+          if (path === '/api/incidents/unacknowledge' && req.method === 'POST') {
+            const body = await readBody();
+            const { id } = JSON.parse(body);
+            if (!id) return send(400, { error: 'id is required' });
+            const event = await store.getFailureEvent(tenantId, id);
+            if (!event) return send(404, { error: 'failure event not found or not owned by this tenant' });
+            await store.unacknowledgeFailureEvent(tenantId, id);
+            send(200, { success: true, id });
+          }
+
+          if (path === '/api/events' || path === '/api/events/') {
+            if (req.method === 'GET') {
+              const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '50', 10), 200);
+              const offset = parseInt(parsedUrl.searchParams.get('offset') || '0', 10);
+              const incidents = await store.listFailureEvents(tenantId, limit, offset);
+              return send(200, { events: incidents, count: incidents.length, limit, offset });
+            }
+            return send(405, { error: 'Method not allowed' });
+          }
+        });
+        return;
+      }
+    }
+
 
     try {
       if (path === '/api/performance/latency' || path === '/api/performance/latency/') {
