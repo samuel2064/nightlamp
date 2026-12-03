@@ -10,6 +10,12 @@ const STEP_ORDER: OnboardingStep[] = ['app-detection', 'monitor-selection', 'ale
 
 const VALID_STEPS = new Set<string>(STEP_ORDER);
 
+// Public error codes returned to callers. Internal error details are logged
+// server-side but never leaked in HTTP responses (NOC-422).
+function publicError(code: string, message?: string): { error: string; code: string } {
+  return { error: message ?? code, code };
+}
+
 export class OnboardingApi {
   constructor(private db: Database) {}
 
@@ -25,7 +31,7 @@ export class OnboardingApi {
     if (path === '/api/onboarding/start' || path === '/api/onboarding/start/') {
       if (req.method === 'POST') { this.handleStart(req, res, auth, teamId, userId); return true; }
       res.writeHead(405);
-      res.end(JSON.stringify({ error: 'Method not allowed' }));
+      res.end(JSON.stringify(publicError('METHOD_NOT_ALLOWED')));
       return true;
     }
 
@@ -36,33 +42,33 @@ export class OnboardingApi {
 
       if (!subPath) {
         res.writeHead(404);
-        res.end(JSON.stringify({ error: 'Not found' }));
+        res.end(JSON.stringify(publicError('NOT_FOUND')));
         return true;
       }
 
       if (subPath === '/status') {
         if (req.method === 'GET') { this.handleStatus(sessionId, res, teamId, userId); return true; }
         res.writeHead(405);
-        res.end(JSON.stringify({ error: 'Method not allowed' }));
+        res.end(JSON.stringify(publicError('METHOD_NOT_ALLOWED')));
         return true;
       }
 
       if (subPath === '/step') {
         if (req.method === 'POST') { this.handleStep(req, sessionId, res, teamId, userId); return true; }
         res.writeHead(405);
-        res.end(JSON.stringify({ error: 'Method not allowed' }));
+        res.end(JSON.stringify(publicError('METHOD_NOT_ALLOWED')));
         return true;
       }
 
       if (subPath === '/complete') {
         if (req.method === 'POST') { this.handleComplete(sessionId, res, teamId, userId); return true; }
         res.writeHead(405);
-        res.end(JSON.stringify({ error: 'Method not allowed' }));
+        res.end(JSON.stringify(publicError('METHOD_NOT_ALLOWED')));
         return true;
       }
 
       res.writeHead(404);
-      res.end(JSON.stringify({ error: 'Not found' }));
+      res.end(JSON.stringify(publicError('NOT_FOUND')));
       return true;
     }
 
@@ -71,14 +77,14 @@ export class OnboardingApi {
     if (path === '/api/onboarding/recovery/orphaned-teams' || path === '/api/onboarding/recovery/orphaned-teams/') {
       if (req.method === 'GET') { this.handleRecoveryOrphanedTeams(res, userId); return true; }
       res.writeHead(405);
-      res.end(JSON.stringify({ error: 'Method not allowed' }));
+      res.end(JSON.stringify(publicError('METHOD_NOT_ALLOWED')));
       return true;
     }
 
     if (path === '/api/onboarding/recovery/claim-membership' || path === '/api/onboarding/recovery/claim-membership/') {
       if (req.method === 'POST') { this.handleRecoveryClaimMembership(req, res, userId); return true; }
       res.writeHead(405);
-      res.end(JSON.stringify({ error: 'Method not allowed' }));
+      res.end(JSON.stringify(publicError('METHOD_NOT_ALLOWED')));
       return true;
     }
 
@@ -120,8 +126,9 @@ export class OnboardingApi {
         teams,
       }));
     } catch (err: any) {
+      // Internal diagnostic kept out of the HTTP response (NOC-422).
       res.writeHead(500);
-      res.end(JSON.stringify({ error: err.message }));
+      res.end(JSON.stringify(publicError('INTERNAL_ERROR')));
     }
   }
 
@@ -178,6 +185,15 @@ export class OnboardingApi {
             [membershipId, teamId, userId, 'owner']
           );
 
+          // Write the audit record inside the same transaction so a failed
+          // audit write rolls back the entire recovery (NOC-422).
+          const auditId = uuidv4();
+          this.db.run(
+            `INSERT INTO audit_events (id, actor_user_id, actor_team_id, action, target_team_id, result, details)
+             VALUES (?, ?, NULL, 'recovery_claim_membership', ?, 'success', ?)`,
+            [auditId, userId, teamId, JSON.stringify({ membershipId, role: 'owner' })]
+          );
+
           // Verify the insert succeeded
           const verify = this.db.exec(
             'SELECT id, user_id, role FROM memberships WHERE id = ?',
@@ -201,17 +217,20 @@ export class OnboardingApi {
             recoveredAt: new Date().toISOString(),
           }));
         } catch (err: any) {
-          try { this.db.run('ROLLBACK'); } catch { /* rollback may already be in progress */ }
-          throw err;
-        }
-      } catch (err: any) {
-        if (err.message && err.message.includes('UNIQUE')) {
-          res.writeHead(409);
-          res.end(JSON.stringify({ error: 'Membership already exists', code: 'ALREADY_MEMBER' }));
-          return;
-        }
-        res.writeHead(500);
-        res.end(JSON.stringify({ error: err.message }));
+              try { this.db.run('ROLLBACK'); } catch { /* rollback may already be in progress */ }
+              // Internal diagnostic kept out of the HTTP response (NOC-422).
+              res.writeHead(500);
+              res.end(JSON.stringify(publicError('RECOVERY_FAILED')));
+            }
+          } catch (err: any) {
+            if (err.message && err.message.includes('UNIQUE')) {
+              res.writeHead(409);
+              res.end(JSON.stringify(publicError('ALREADY_MEMBER', 'Membership already exists')));
+              return;
+            }
+            // Internal diagnostic kept out of the HTTP response (NOC-422).
+            res.writeHead(500);
+            res.end(JSON.stringify(publicError('RECOVERY_FAILED')));
       }
     });
   }
@@ -265,8 +284,9 @@ export class OnboardingApi {
           resumed: false,
         }));
       } catch (err: any) {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: err.message }));
+          // Internal diagnostic kept out of the HTTP response (NOC-422).
+          res.writeHead(400);
+          res.end(JSON.stringify(publicError('START_FAILED')));
       }
     });
   }
@@ -378,8 +398,9 @@ export class OnboardingApi {
           isLastStep: step === 'team-invite',
         }));
       } catch (err: any) {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: err.message }));
+          // Internal diagnostic kept out of the HTTP response (NOC-422).
+          res.writeHead(400);
+          res.end(JSON.stringify(publicError('STEP_FAILED')));
       }
     });
   }
@@ -481,6 +502,14 @@ export class OnboardingApi {
           return;
         }
 
+        // Write the audit record inside the same transaction (NOC-422).
+        const auditId = uuidv4();
+        this.db.run(
+          `INSERT INTO audit_events (id, actor_user_id, actor_team_id, action, target_team_id, result, details)
+           VALUES (?, ?, NULL, 'onboarding_complete', ?, 'success', ?)`,
+          [auditId, userId, newTeamId, JSON.stringify({ teamId: newTeamId, workspaceId, role: 'owner' })]
+        );
+
         // Bind the session to the team it created and mark it complete.
         const updateResult = this.db.run(
           `UPDATE onboarding_sessions SET completed_at = datetime('now'), created_team_id = ?, team_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ? AND ${scope.clause}`,
@@ -505,17 +534,20 @@ export class OnboardingApi {
           completedAt: new Date().toISOString(),
         }));
       } catch (err: any) {
-        try { this.db.run('ROLLBACK'); } catch { /* rollback may already be in progress */ }
-        throw err;
-      }
-    } catch (err: any) {
-      if (err.message && err.message.includes('UNIQUE')) {
-        res.writeHead(409);
-        res.end(JSON.stringify({ error: 'Team slug conflict, please restart onboarding' }));
-        return;
-      }
-      res.writeHead(500);
-      res.end(JSON.stringify({ error: err.message }));
+          try { this.db.run('ROLLBACK'); } catch { /* rollback may already be in progress */ }
+          // Internal diagnostic kept out of the HTTP response (NOC-422).
+          res.writeHead(500);
+          res.end(JSON.stringify(publicError('COMPLETION_FAILED')));
+        }
+      } catch (err: any) {
+        if (err.message && err.message.includes('UNIQUE')) {
+          res.writeHead(409);
+          res.end(JSON.stringify(publicError('TEAM_SLUG_CONFLICT', 'Team slug conflict, please restart onboarding')));
+          return;
+        }
+        // Internal diagnostic kept out of the HTTP response (NOC-422).
+        res.writeHead(500);
+        res.end(JSON.stringify(publicError('COMPLETION_FAILED')));
     }
   }
 }

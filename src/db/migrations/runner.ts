@@ -3,6 +3,7 @@ import { up as tenantIsolationUp } from './008-tenant-isolation';
 import { up as monitoredAppsUp } from './010-monitored-apps';
 import { up as analyticsEventsUp } from './011-analytics-events';
 import { up as personalOwnershipUp } from './012-personal-ownership';
+import { up as auditEventsUp } from './016-audit-events';
 
 interface MigrationDefinition {
   id: string;
@@ -36,6 +37,10 @@ const MIGRATIONS: MigrationDefinition[] = [
   {
     id: '012-personal-ownership',
     up: personalOwnershipUp,
+  },
+  {
+    id: '016-audit-events',
+    up: auditEventsUp,
   },
 ];
 
@@ -109,7 +114,9 @@ export function runMigrations(db: Database): void {
           ? tableExists(db, 'analytics_events') && tableExists(db, 'feedback_responses')
           : migration.id === '012-personal-ownership'
             ? hasColumn(db, 'alert_channels', 'owner_id') && hasColumn(db, 'monitored_apps', 'owner_id')
-            : false;
+            : migration.id === '016-audit-events'
+              ? tableExists(db, 'audit_events')
+              : false;
 
     if (!stillApplied) {
       throw new Error(`Migration ${migration.id} recorded in ledger but schema not present - manual intervention required`);

@@ -588,6 +588,15 @@ export async function createDatabase(dbPath?: string): Promise<SqlJsDatabase> {
   `);
   db.run(`CREATE INDEX IF NOT EXISTS idx_clerk_webhook_events_received ON clerk_webhook_events(received_at)`);
 
+  // Recovery audit trail (NOC-422). Every recovery operation is recorded with
+  // the authenticated actor, target team, action, result, and timestamp. This
+  // table is written inside the same transaction as the membership change so
+  // a failed audit write rolls back the recovery.
+  db.run(`\n    CREATE TABLE IF NOT EXISTS audit_events (\n      id TEXT PRIMARY KEY,\n      actor_user_id TEXT NOT NULL,\n      actor_team_id TEXT,\n      action TEXT NOT NULL,\n      target_team_id TEXT,\n      result TEXT NOT NULL,\n      details TEXT,\n      created_at TEXT NOT NULL DEFAULT (datetime('now'))\n    )\n  `);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_audit_events_actor ON audit_events(actor_user_id, created_at DESC)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_audit_events_target ON audit_events(target_team_id, created_at DESC)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_audit_events_action ON audit_events(action, created_at DESC)`);
+
   await runMigrations(db);
   applyPlaybookExecutionsTenantMigration(db);
   applyPerfTenantMigration(db);
