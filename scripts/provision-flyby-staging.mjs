@@ -20,9 +20,21 @@ export const API_PRE_DEPLOY_COMMAND =
 export const WEB_BUILD_COMMAND =
   'if [ -f packages/web/package.json ]; then cd packages/web; fi && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --include=dev && npm run build';
 
-export const WEB_ROUTES = [{ type: 'rewrite', source: '/*', destination: '/index.html' }];
+// TIR-1662: the candidate build emits /favicon.svg + /favicon.ico links that have no
+// matching file in dist, so the SPA catch-all swallows them and serves HTML. Rewrite
+// them to a real icon before the catch-all (Render evaluates routes in order).
+export const WEB_ROUTES = [
+  { type: 'rewrite', source: '/favicon.svg', destination: '/icon-192.svg' },
+  { type: 'rewrite', source: '/favicon.ico', destination: '/icon-192.svg' },
+  { type: 'rewrite', source: '/*', destination: '/index.html' },
+];
 
+// TIR-1662: Render serves .webmanifest as binary/octet-stream, which breaks PWA
+// installability. Force the manifest MIME type (same rule deploy-flyby.yml applies
+// to the production static site).
 export const WEB_HEADERS = [
+  { path: '/manifest.webmanifest', name: 'Content-Type', value: 'application/manifest+json' },
+  { path: '/manifest.json', name: 'Content-Type', value: 'application/manifest+json' },
   { path: '/assets/*', name: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
   { path: '/sw.js', name: 'Cache-Control', value: 'no-cache' },
   { path: '/index.html', name: 'Cache-Control', value: 'no-cache' },

@@ -20,6 +20,7 @@ import {
   planCandidates,
   serviceUrl,
   unwrapList,
+  WEB_ROUTES,
   withPlanFallback,
 } from './provision-flyby-staging.mjs';
 
@@ -150,9 +151,21 @@ test('buildWebServicePayload mirrors the candidate static site shape', () => {
   assert.equal(payload.serviceDetails.routes, undefined);
   assert.equal(payload.serviceDetails.headers, undefined);
   const full = buildWebServicePayload(config, 'full');
-  assert.deepEqual(full.serviceDetails.routes, [
-    { type: 'rewrite', source: '/*', destination: '/index.html' },
-  ]);
+  assert.deepEqual(full.serviceDetails.routes, WEB_ROUTES);
+  assert.ok(
+    full.serviceDetails.routes.findIndex((route) => route.source === '/*') ===
+      full.serviceDetails.routes.length - 1,
+    'the SPA catch-all must stay last',
+  );
+  assert.ok(
+    full.serviceDetails.headers.some(
+      (header) =>
+        header.path === '/manifest.webmanifest' &&
+        header.name === 'Content-Type' &&
+        header.value === 'application/manifest+json',
+    ),
+    'the manifest must be served as application/manifest+json (TIR-1662)',
+  );
   assert.ok(full.serviceDetails.headers.some((header) => header.path === '/sw.js'));
   const patch = buildWebServicePatch(config);
   assert.equal(patch.serviceDetails.publishPath, 'dist');

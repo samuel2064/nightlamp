@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { main } from './provision-flyby-staging.mjs';
+import { WEB_ROUTES, main } from './provision-flyby-staging.mjs';
 
 function startMockRender() {
   const state = {
@@ -219,9 +219,15 @@ test('main provisions the staging pair against the Render API', async (t) => {
   const webEnv = new Map(state.envVars.get('srv-2').map((item) => [item.key, item.value]));
   assert.equal(webEnv.get('VITE_API_BASE_URL'), `http://127.0.0.1:${port}`);
 
-  assert.deepEqual(state.routes.get('srv-2'), [
-    { type: 'rewrite', source: '/*', destination: '/index.html' },
-  ]);
+  assert.deepEqual(state.routes.get('srv-2'), WEB_ROUTES);
+  assert.ok(
+    state.headers.get('srv-2').some(
+      (header) =>
+        header.path === '/manifest.webmanifest' &&
+        header.name === 'Content-Type' &&
+        header.value === 'application/manifest+json',
+    ),
+  );
   assert.ok(state.headers.get('srv-2').some((header) => header.path === '/sw.js'));
   assert.equal(state.deploys.length, 2);
 });
