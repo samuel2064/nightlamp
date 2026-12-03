@@ -97,13 +97,75 @@ describe('Onboarding API - Atomic Completion (release/noc-288-onboarding-tree)',
     assert.strictEqual(session[0].values[0][2], completeData.teamId);
   });
 
-  it('rolls back all writes if a write fails mid-transaction', async () => {
-    // Real failure injection through handleComplete():
-    // Start onboarding, complete all steps, then pre-insert a team with the
-    // same slug that handleComplete will generate. INSERT OR IGNORE skips the
-    // team insert (slug conflict), the team-existence check fails, and the
-    // entire transaction rolls back. This proves no partial state persists
-    // when a write fails inside the BEGIN IMMEDIATE transaction (NOC-422).
+  it('completes onboarding atomically: all five writes succeed together or none at all', async () => {
+    const startRes = await callAs('user-atomic-2', '/api/onboarding/start', {
+      method: 'POST',
+      body: JSON.stringify({ userId: 'user-atomic-2' }),
+    });
+    assert.strictEqual(startRes.status, 200);
+    const { sessionId } = await startRes.json() as any;
+
+    await callAs('user-atomic-2', `/api/onboarding/${sessionId}/step`, {
+      method: 'POST',
+      body: JSON.stringify({ step: 'monitor-selection', data: { monitors: ['sentry'] } }),
+    });
+    await callAs('user-atomic-2', `/api/onboarding/${sessionId}/step`, {
+      method: 'POST',
+      body: JSON.stringify({ step: 'alert-config', data: { email: 'user@test.com' } }),
+    });
+    await callAs('user-atomic-2', `/api/onboarding/${sessionId}/step`, {
+      method: 'POST',
+      body: JSON.stringify({ step: 'team-invite', data: { members: [] } }),
+    });
+
+    const completeRes = await callAs('user-atomic-2', `/api/onboarding/${sessionId}/complete`, { method: 'POST' });
+    assert.strictEqual(completeRes.status, 200);
+    const completeData = await completeRes.json() as any;
+    assert.strictEqual(completeData.success, true);
+    assert.ok(completeData.teamId);
+    assert.ok(completeData.workspaceId);
+    assert.ok(completeData.completedAt);
+
+    // ── Verify all five artifacts exist together ──
+    // 1. Team exists, owned by authenticated user
+    const team = db.exec('SELECT id, owner_id FROM teams WHERE id = ?', [completeData.teamId]);
+    assert.strictEqual(team.length, 1, 'team must exist');
+    assert.strictEqual(team[0].values[0][1], 'user-atomic-2', 'team owner must be authenticated user');
+
+    // 2. Workspace exists, bound to team
+    const workspace = db.exec('SELECT id FROM team_workspaces WHERE id = ? AND team_id = ?', [completeData.workspaceId, completeData.teamId]);
+    assert.strictEqual(workspace.length, 1, 'workspace must exist');
+
+    // 3. Membership exists for exact authenticated user + team
+    const membership = db.exec('SELECT id, user_id, role FROM memberships WHERE team_id = ? AND user_id = ?', [completeData.teamId, 'user-atomic-2']);
+    assert.strictEqual(membership.length, 1, 'membership must exist');
+    assert.strictEqual(membership[0].values[0][1], 'user-atomic-2', 'membership user_id must match authenticated user');
+    assert.strictEqual(membership[0].values[0][2], 'owner', 'membership role must be owner');
+
+    // 4. Session completed and bound to team
+    const session = db.exec('SELECT completed_at, created_team_id, team_id FROM onboarding_sessions WHERE id = ?', [sessionId]);
+    assert.strictEqual(session.length, 1, 'session must exist');
+    assert.ok(session[0].values[0][0] !== null, 'completed_at must be set');
+    assert.strictEqual(session[0].values[0][1], completeData.teamId, 'created_team_id must match');
+    assert.strictEqual(session[0].values[0][2], completeData.teamId, 'team_id must match');
+
+    // 5. Audit event recorded with correct actor
+    const audit = db.exec(
+      `SELECT actor_user_id, action, target_team_id, result FROM audit_events
+       WHERE actor_user_id = ? AND action = 'onboarding_complete'`,
+      ['user-atomic-2']
+    );
+    assert.strictEqual(audit.length, 1, 'audit event must exist');
+    assert.strictEqual(audit[0].values[0][0], 'user-atomic-2', 'audit actor_user_id must match');
+    assert.strictEqual(audit[0].values[0][1], 'onboarding_complete', 'audit action must be onboarding_complete');
+    assert.strictEqual(audit[0].values[0][2], completeData.teamId, 'audit target_team_id must match');
+    assert.strictEqual(audit[0].values[0][3], 'success', 'audit result must be success');
+  });
+
+  it('rolls back team-insert slug conflict through handleComplete', async () => {
+    // Slug conflict forces INSERT OR IGNORE to skip the team insert.
+    // handleComplete detects the missing team and rolls back the entire
+    // transaction. Verifies no partial state persists (NOC-422).
     const startRes = await callAs('user-rollback-inject', '/api/onboarding/start', {
       method: 'POST',
       body: JSON.stringify({ userId: 'user-rollback-inject' }),
@@ -132,7 +194,6 @@ describe('Onboarding API - Atomic Completion (release/noc-288-onboarding-tree)',
     );
 
     const completeRes = await callAs('user-rollback-inject', `/api/onboarding/${sessionId}/complete`, { method: 'POST' });
-    // Team insert is ignored (slug conflict) → 409
     assert.strictEqual(completeRes.status, 409, 'slug conflict should return 409');
     const body = await completeRes.json() as any;
     assert.ok(body.error, 'should return error message');
@@ -161,6 +222,42 @@ describe('Onboarding API - Atomic Completion (release/noc-288-onboarding-tree)',
     assert.strictEqual(conflictTeam.length, 1, 'pre-inserted conflict team must still exist');
     assert.strictEqual(conflictTeam[0].values[0][1], 'Conflict Team', 'conflict team name must be unchanged');
     assert.strictEqual(conflictTeam[0].values[0][2], 'someone-else', 'conflict team owner must be unchanged');
+  });
+
+  it('database transaction rollback undoes team + workspace writes (direct DB level)', async () => {
+    // Directly test that BEGIN IMMEDIATE / ROLLBACK undoes writes at the
+    // database level, independent of the HTTP layer (NOC-422).
+    const preTeamCount = db.exec('SELECT COUNT(*) FROM teams')[0].values[0][0];
+    const preWorkspaceCount = db.exec('SELECT COUNT(*) FROM team_workspaces')[0].values[0][0];
+
+    db.run('BEGIN IMMEDIATE');
+    try {
+      // Insert team and workspace as handleComplete would
+      db.run(
+        `INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, 'free')`,
+        ['direct-rollback-team', 'Direct Rollback Team', 'direct-rollback-team', 'user-rollback-inject']
+      );
+      db.run(
+        `INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)`,
+        ['direct-rollback-workspace', 'direct-rollback-team']
+      );
+      // Force a failure after team + workspace are inserted
+      throw new Error('simulated failure after team + workspace');
+    } catch {
+      db.run('ROLLBACK');
+    }
+
+    // Verify rollback undid both writes
+    const afterTeamCount = db.exec('SELECT COUNT(*) FROM teams')[0].values[0][0];
+    const afterWorkspaceCount = db.exec('SELECT COUNT(*) FROM team_workspaces')[0].values[0][0];
+    assert.strictEqual(afterTeamCount, preTeamCount, 'team count must be unchanged after rollback');
+    assert.strictEqual(afterWorkspaceCount, preWorkspaceCount, 'workspace count must be unchanged after rollback');
+
+    // Verify the specific test rows do not exist
+    const teamCheck = db.exec("SELECT id FROM teams WHERE id = 'direct-rollback-team'");
+    assert.strictEqual(teamCheck.length, 0, 'team must not exist after rollback');
+    const workspaceCheck = db.exec("SELECT id FROM team_workspaces WHERE id = 'direct-rollback-workspace'");
+    assert.strictEqual(workspaceCheck.length, 0, 'workspace must not exist after rollback');
   });
 
   // ── Requirement 2: Verify membership exists for exact user + team ────────
@@ -627,62 +724,49 @@ describe('Onboarding API - Atomic Completion (release/noc-288-onboarding-tree)',
     db.run(`INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)`,
       ['recovery-audit-fail-workspace', 'recovery-audit-fail-team']);
 
-    // Pre-insert an audit_events row with a known ID to force a UNIQUE
-    // constraint violation when the recovery handler tries to insert its audit row.
-    const forcedAuditId = 'forced-audit-id-recovery';
+    // Inject an audit insertion failure into the isolated test database by
+    // adding a trigger that rejects inserts into audit_events. This simulates
+    // a disk write failure for the audit table.
     db.run(
-      `INSERT INTO audit_events (id, actor_user_id, actor_team_id, action, target_team_id, result, details)
-       VALUES (?, ?, NULL, 'recovery_claim_membership', ?, 'pre-existing', ?)`,
-      [forcedAuditId, 'user-recovery-audit-fail', 'recovery-audit-fail-team', JSON.stringify({ preexisting: true })]
+      `CREATE TEMP TRIGGER reject_audit_insert
+       BEFORE INSERT ON audit_events
+       BEGIN
+         SELECT RAISE(ABORT, 'audit insert blocked for test');
+       END`
     );
 
-    // Simulate what handleRecoveryClaimMembership does inside its transaction:
-    // insert membership, then insert audit (which will fail due to UNIQUE conflict),
-    // then ROLLBACK. This verifies that a failed audit write rolls back the membership.
-    db.run('BEGIN IMMEDIATE');
     try {
-      db.run(
-        `INSERT INTO memberships (id, team_id, user_id, role, invited_at) VALUES (?, ?, ?, 'owner', datetime('now'))`,
-        ['forced-membership-id-recovery', 'recovery-audit-fail-team', 'user-recovery-audit-fail']
+      const res = await callAs('user-recovery-audit-fail', '/api/onboarding/recovery/claim-membership', {
+        method: 'POST',
+        body: JSON.stringify({ teamId: 'recovery-audit-fail-team' }),
+      });
+      // The API must report failure, not falsely report recovery success
+      assert.strictEqual(res.status, 500, 'failed audit write should return 500');
+      const body = await res.json() as any;
+      assert.strictEqual(body.code, 'RECOVERY_FAILED', 'should return sanitized error code');
+
+      // Membership must NOT have been created (rolled back due to audit failure)
+      const membership = db.exec(
+        'SELECT id FROM memberships WHERE team_id = ? AND user_id = ?',
+        ['recovery-audit-fail-team', 'user-recovery-audit-fail']
       );
-      // This insert will fail: forcedAuditId already exists in audit_events
-      db.run(
-        `INSERT INTO audit_events (id, actor_user_id, actor_team_id, action, target_team_id, result, details)
-         VALUES (?, ?, NULL, 'recovery_claim_membership', ?, 'success', ?)`,
-        [forcedAuditId, 'user-recovery-audit-fail', 'recovery-audit-fail-team', JSON.stringify({ membershipId: 'forced-membership-id-recovery', role: 'owner' })]
-      );
-      db.run('COMMIT');
-      assert.fail('audit insert should have failed with UNIQUE constraint violation');
-    } catch {
-      db.run('ROLLBACK');
+      assert.strictEqual(membership.length, 0, 'membership must not exist after audit failure rollback');
+
+      // Original team must remain unchanged
+      const team = db.exec('SELECT id, owner_id FROM teams WHERE id = ?', ['recovery-audit-fail-team']);
+      assert.strictEqual(team.length, 1, 'team must still exist');
+      assert.strictEqual(team[0].values[0][1], 'user-recovery-audit-fail', 'team owner must be unchanged');
+    } finally {
+      // Remove the trigger so subsequent tests are not affected
+      db.run('DROP TRIGGER IF EXISTS reject_audit_insert');
     }
 
-    // Membership must NOT exist (rolled back due to audit failure)
-    const membership = db.exec(
-      'SELECT id FROM memberships WHERE team_id = ? AND user_id = ?',
-      ['recovery-audit-fail-team', 'user-recovery-audit-fail']
-    );
-    assert.strictEqual(membership.length, 0, 'membership must not exist after audit failure rollback');
-
-    // Pre-existing audit row must be unchanged
-    const auditRows = db.exec(
-      `SELECT id, actor_user_id, actor_team_id, action, target_team_id, result, details
-       FROM audit_events WHERE id = ?`,
-      [forcedAuditId]
-    );
-    assert.strictEqual(auditRows.length, 1, 'pre-existing audit row must be unchanged');
-    assert.strictEqual(auditRows[0].values[0][5], 'pre-existing', 'pre-existing audit result must be unchanged');
-
-    // Now verify through the API: recovery on this team does not report success
-    // (membership was not created, so the team is still an orphan)
-    const res = await callAs('user-recovery-audit-fail', '/api/onboarding/recovery/claim-membership', {
+    // Now verify the real endpoint works on a clean database (no trigger)
+    const res2 = await callAs('user-recovery-audit-fail', '/api/onboarding/recovery/claim-membership', {
       method: 'POST',
       body: JSON.stringify({ teamId: 'recovery-audit-fail-team' }),
     });
-    // The API will now succeed (the forced audit failure was only in our simulation)
-    // but no membership was created, so this is a fresh recovery attempt
-    // Note: this will succeed because the DB transaction works fine now
-    assert.strictEqual(res.status, 200, 'recovery should succeed on a clean retry after rollback');
+    assert.strictEqual(res2.status, 200, 'recovery should succeed on clean retry after rollback');
 
     // Verify membership now exists from the successful API call
     const membershipAfter = db.exec(
@@ -701,15 +785,16 @@ describe('Onboarding API - Atomic Completion (release/noc-288-onboarding-tree)',
 
   // ── Migration 016 test against existing populated database ──────────────
 
-  it('migration 016 preserves existing rows, ledger, and indexes on populated DB', async () => {
-    // Import migration functions
-    const { up: migrationUp } = await import('../db/migrations/016-audit-events');
+  it('migration 016 preserves existing rows, ledger, and indexes on populated pre-016 DB', async () => {
+    // Import migration runner
+    const { runMigrations } = await import('../db/migrations/runner');
 
-    // Create a separate populated database
+    // Create a full database (runs all migrations including 016), then
+    // strip out 016 to simulate a pre-016 database snapshot.
     const { createDatabase } = await import('../db/schema');
     const populatedDb = await createDatabase();
 
-    // Insert existing data into other tables
+    // Insert existing data into tables that exist before migration 016
     populatedDb.run(`INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, 'free')`,
       ['mig-team-1', 'Migration Team', 'mig-team-1', 'user-migration-test']);
     populatedDb.run(`INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)`,
@@ -720,14 +805,34 @@ describe('Onboarding API - Atomic Completion (release/noc-288-onboarding-tree)',
       VALUES (?, ?, 'team-invite', '{}', datetime('now'), ?, ?, datetime('now'), datetime('now'))`,
       ['mig-session-1', 'user-migration-test', 'mig-team-1', 'mig-team-1']);
 
+    // Verify audit_events exists before we strip it (confirm we started from post-016 state)
+    assert.ok(populatedDb.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='audit_events'").length > 0,
+      'database must start with audit_events table');
+
+    // Strip migration 016: drop table, indexes, and ledger entry to simulate pre-016 snapshot
+    populatedDb.run('DROP TABLE IF EXISTS audit_events');
+    populatedDb.run(`DELETE FROM schema_migrations WHERE migration_id = '016-audit-events'`);
+
+    // Verify pre-016 state: audit_events is gone, ledger has no 016 entry
+    assert.strictEqual(
+      populatedDb.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='audit_events'").length,
+      0,
+      'audit_events table must be absent in pre-016 snapshot'
+    );
+    assert.strictEqual(
+      populatedDb.exec("SELECT migration_id FROM schema_migrations WHERE migration_id = '016-audit-events'").length,
+      0,
+      '016-audit-events must be absent from migration ledger in pre-016 snapshot'
+    );
+
     // Record row counts before migration
     const teamsBefore = populatedDb.exec('SELECT COUNT(*) FROM teams')[0].values[0][0];
     const workspacesBefore = populatedDb.exec('SELECT COUNT(*) FROM team_workspaces')[0].values[0][0];
     const membershipsBefore = populatedDb.exec('SELECT COUNT(*) FROM memberships')[0].values[0][0];
     const sessionsBefore = populatedDb.exec('SELECT COUNT(*) FROM onboarding_sessions')[0].values[0][0];
 
-    // Run migration 016
-    migrationUp(populatedDb);
+    // Run migration 016 via the runner (which also records the ledger entry)
+    runMigrations(populatedDb);
 
     // Verify audit_events table was created
     assert.ok(populatedDb.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='audit_events'").length > 0,
@@ -736,6 +841,10 @@ describe('Onboarding API - Atomic Completion (release/noc-288-onboarding-tree)',
     // Verify indexes were created
     const indexes = populatedDb.exec("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='audit_events'");
     assert.ok(indexes[0].values.length >= 3, 'at least 3 indexes must be created on audit_events');
+
+    // Verify migration ledger was updated
+    const ledgerEntry = populatedDb.exec("SELECT migration_id FROM schema_migrations WHERE migration_id = '016-audit-events'");
+    assert.strictEqual(ledgerEntry.length, 1, '016-audit-events must be recorded in migration ledger');
 
     // Verify previous rows are preserved
     assert.strictEqual(populatedDb.exec('SELECT COUNT(*) FROM teams')[0].values[0][0], teamsBefore,
@@ -747,60 +856,112 @@ describe('Onboarding API - Atomic Completion (release/noc-288-onboarding-tree)',
     assert.strictEqual(populatedDb.exec('SELECT COUNT(*) FROM onboarding_sessions')[0].values[0][0], sessionsBefore,
       'onboarding_sessions rows must be preserved after migration');
 
-    // Verify migration is idempotent (running again should be safe)
-    migrationUp(populatedDb);
+    // Verify migration is idempotent (running again should be safe - tableExists check returns early)
+    runMigrations(populatedDb);
     assert.strictEqual(populatedDb.exec('SELECT COUNT(*) FROM teams')[0].values[0][0], teamsBefore,
       'teams rows must be preserved after re-running migration');
 
     populatedDb.close();
   });
 
-  // ── Recovery audit durability: persistent DB, simulated restart ─────────
+  // ── Recovery audit durability: persistent DB file, simulated restart ─────
 
-  it('recovery: audit row persists across simulated restart (disk read-back)', async () => {
-    // Create a team owned by user-recovery-audit with no membership
-    db.run(`INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, 'free')`,
-      ['recovery-durable-team', 'Durable Team', 'legacy-durable-team', 'user-recovery-audit']);
-    db.run(`INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)`,
-      ['recovery-durable-workspace', 'recovery-durable-team']);
+  it('recovery: audit row persists across restart using on-disk database file', async () => {
+    // Use Nightlamp's actual persistence mechanism: a file-based database
+    const fs = await import('fs');
+    const path = await import('path');
+    const os = await import('os');
 
-    const res = await callAs('user-recovery-audit', '/api/onboarding/recovery/claim-membership', {
-      method: 'POST',
-      body: JSON.stringify({ teamId: 'recovery-durable-team' }),
-    });
-    assert.strictEqual(res.status, 200);
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nightlamp-durability-'));
+    const dbFile = path.join(tempDir, 'nightlamp-test.sqlite');
 
-    // Capture the database state before "restart"
-    const auditBefore = db.exec(
-      `SELECT id, actor_user_id, action, target_team_id, result, created_at
-       FROM audit_events WHERE actor_user_id = ? AND action = 'recovery_claim_membership'`,
-      ['user-recovery-audit']
-    );
-    assert.strictEqual(auditBefore.length, 1, 'audit_events row must exist before restart');
+    try {
+      // Create a file-based database using Nightlamp's createDatabase
+      const { createDatabase } = await import('../db/schema');
+      const fileDb = await createDatabase(dbFile);
 
-    // Export the in-memory database to simulate writing to disk
-    const dbBuffer = Buffer.from(db.export());
+      // Insert a user row so the auth middleware can resolve the identity
+      fileDb.run(`INSERT INTO users (id, clerk_user_id, email, name) VALUES (?, ?, ?, ?)`,
+        ['user-durable', 'user-durable-clerk', 'durable@example.com', 'Durable User']);
 
-    // Simulate restart: initialize sql.js and reopen from exported data
-    const SQL = await (await import('sql.js')).default();
-    const restartedDb = new SQL.Database(new Uint8Array(dbBuffer));
+      // Insert a team owned by user-durable with no membership (orphaned)
+      fileDb.run(`INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, 'free')`,
+        ['durable-team-1', 'Durable Team', 'legacy-durable-team-1', 'user-durable']);
+      fileDb.run(`INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)`,
+        ['durable-workspace-1', 'durable-team-1']);
 
-    // Read back audit row from the "disk" (reopened database)
-    const auditAfter = restartedDb.exec(
-      `SELECT id, actor_user_id, actor_team_id, action, target_team_id, result, details, created_at
-       FROM audit_events WHERE actor_user_id = ? AND action = 'recovery_claim_membership' AND target_team_id = ?`,
-      ['user-recovery-audit', 'recovery-durable-team']
-    );
-    assert.strictEqual(auditAfter.length, 1, 'audit_events row must persist across restart');
-    const row = auditAfter[0].values[0];
-    assert.strictEqual(row[1], 'user-recovery-audit', 'actor_user_id must persist');
-    assert.strictEqual(row[2], null, 'actor_team_id must persist as NULL');
-    assert.strictEqual(row[3], 'recovery_claim_membership', 'action must persist');
-    assert.strictEqual(row[4], 'recovery-durable-team', 'target_team_id must persist');
-    assert.strictEqual(row[5], 'success', 'result must persist');
-    assert.ok(row[6], 'details must persist');
-    assert.ok(row[7], 'created_at timestamp must persist');
+      // Start an API server against the file-based database
+      const { startApiServer } = await import('../api/server');
+      const fileServer = startApiServer(fileDb, { port: 0 });
+      const addr = fileServer.address() as any;
+      const filePort = addr.port;
 
-    restartedDb.close();
+      function callAsFile(userId: string, apiPath: string, init: any = {}): Promise<Response> {
+        const headers = new Headers(init.headers || {});
+        headers.set('authorization', 'Bearer ' + createTestToken({ sub: `${userId}-clerk`, email: `${userId}@example.com` }));
+        if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
+        return fetchWithoutAuth(`http://127.0.0.1:${filePort}${apiPath}`, Object.assign({}, init, { headers }));
+      }
+
+      // Write through the application: claim membership via recovery endpoint
+      const res = await callAsFile('user-durable', '/api/onboarding/recovery/claim-membership', {
+        method: 'POST',
+        body: JSON.stringify({ teamId: 'durable-team-1' }),
+      });
+      assert.strictEqual(res.status, 200, 'recovery claim-membership should succeed');
+
+      // Verify membership and audit records exist before close
+      const membershipBefore = fileDb.exec(
+        'SELECT id, user_id, role FROM memberships WHERE team_id = ? AND user_id = ?',
+        ['durable-team-1', 'user-durable']
+      );
+      assert.strictEqual(membershipBefore.length, 1, 'membership must exist before close');
+
+      const auditBefore = fileDb.exec(
+        `SELECT id, actor_user_id, action, target_team_id, result FROM audit_events
+         WHERE actor_user_id = ? AND action = 'recovery_claim_membership'`,
+        ['user-durable']
+      );
+      assert.strictEqual(auditBefore.length, 1, 'audit_events row must exist before close');
+
+      // Close the server and database (simulating process shutdown)
+      // Persist to disk first so the data survives restart
+      fs.writeFileSync(dbFile, Buffer.from(fileDb.export()));
+      fileServer.close();
+      fileDb.close();
+
+      // Reopen from the file (simulating process restart / disk read-back)
+      const reopenedDb = await createDatabase(dbFile);
+
+      // Read back membership record from disk
+      const membershipAfter = reopenedDb.exec(
+        'SELECT id, user_id, role FROM memberships WHERE team_id = ? AND user_id = ?',
+        ['durable-team-1', 'user-durable']
+      );
+      assert.strictEqual(membershipAfter.length, 1, 'membership must persist across restart');
+      assert.strictEqual(membershipAfter[0].values[0][1], 'user-durable', 'membership user_id must persist');
+      assert.strictEqual(membershipAfter[0].values[0][2], 'owner', 'membership role must persist');
+
+      // Read back audit record from disk
+      const auditAfter = reopenedDb.exec(
+        `SELECT id, actor_user_id, actor_team_id, action, target_team_id, result, details, created_at
+         FROM audit_events WHERE actor_user_id = ? AND action = 'recovery_claim_membership'`,
+        ['user-durable']
+      );
+      assert.strictEqual(auditAfter.length, 1, 'audit_events row must persist across restart');
+      const row = auditAfter[0].values[0];
+      assert.strictEqual(row[1], 'user-durable', 'actor_user_id must persist');
+      assert.strictEqual(row[2], null, 'actor_team_id must persist as NULL');
+      assert.strictEqual(row[3], 'recovery_claim_membership', 'action must persist');
+      assert.strictEqual(row[4], 'durable-team-1', 'target_team_id must persist');
+      assert.strictEqual(row[5], 'success', 'result must persist');
+      assert.ok(row[6], 'details must persist');
+      assert.ok(row[7], 'created_at timestamp must persist');
+
+      reopenedDb.close();
+    } finally {
+      // Clean up temp directory
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });
