@@ -30,7 +30,7 @@ export class OnboardingApi {
     }
 
     const sessionMatch = path.match(/^\/api\/onboarding\/([a-zA-Z0-9-]+)(\/.*)?$/);
-    if (sessionMatch) {
+    if (sessionMatch && !path.startsWith('/api/onboarding/recovery/')) {
       const sessionId = sessionMatch[1];
       const subPath = (sessionMatch[2] || '').replace(/\/+$/, '');
 
@@ -66,7 +66,154 @@ export class OnboardingApi {
       return true;
     }
 
+    // Recovery endpoints for existing users who completed onboarding before
+    // the membership fix was deployed (NOC-422).
+    if (path === '/api/onboarding/recovery/orphaned-teams' || path === '/api/onboarding/recovery/orphaned-teams/') {
+      if (req.method === 'GET') { this.handleRecoveryOrphanedTeams(res, userId); return true; }
+      res.writeHead(405);
+      res.end(JSON.stringify({ error: 'Method not allowed' }));
+      return true;
+    }
+
+    if (path === '/api/onboarding/recovery/claim-membership' || path === '/api/onboarding/recovery/claim-membership/') {
+      if (req.method === 'POST') { this.handleRecoveryClaimMembership(req, res, userId); return true; }
+      res.writeHead(405);
+      res.end(JSON.stringify({ error: 'Method not allowed' }));
+      return true;
+    }
+
     return false;
+  }
+
+  // ── Recovery: orphaned teams (users who own teams but have no membership) ──
+  private handleRecoveryOrphanedTeams(res: ServerResponse, userId: string | null): void {
+    if (!userId) {
+      res.writeHead(403);
+      res.end(JSON.stringify({ error: 'Authentication required', code: 'FORBIDDEN' }));
+      return;
+    }
+
+    try {
+      // Find teams owned by this user that have no membership row for that user
+      const orphaned = this.db.exec(`
+        SELECT t.id, t.name, t.slug, t.owner_id, t.created_at
+        FROM teams t
+        WHERE t.owner_id = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM memberships m WHERE m.team_id = t.id AND m.user_id = t.owner_id
+          )
+        ORDER BY t.created_at DESC
+      `, [userId]);
+
+      const teams = orphaned.length > 0 ? orphaned[0].values.map((row: any) => ({
+        teamId: row[0],
+        name: row[1],
+        slug: row[2],
+        ownerId: row[3],
+        createdAt: row[4],
+      })) : [];
+
+      res.end(JSON.stringify({
+        success: true,
+        userId,
+        orphanedTeamCount: teams.length,
+        teams,
+      }));
+    } catch (err: any) {
+      res.writeHead(500);
+      res.end(JSON.stringify({ error: err.message }));
+    }
+  }
+
+  // ── Recovery: claim membership for a verified team owner ──
+  private handleRecoveryClaimMembership(req: IncomingMessage, res: ServerResponse, userId: string | null): void {
+    if (!userId) {
+      res.writeHead(403);
+      res.end(JSON.stringify({ error: 'Authentication required', code: 'FORBIDDEN' }));
+      return;
+    }
+
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      try {
+        const { teamId } = JSON.parse(body);
+        if (!teamId || typeof teamId !== 'string') {
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'teamId is required' }));
+          return;
+        }
+
+        this.db.run('BEGIN IMMEDIATE');
+
+        try {
+          // Verify ownership: the team must exist and be owned by this exact user
+          const team = this.db.exec(
+            'SELECT id, owner_id FROM teams WHERE id = ? AND owner_id = ?',
+            [teamId, userId]
+          );
+          if (team.length === 0 || team[0].values.length === 0) {
+            this.db.run('ROLLBACK');
+            res.writeHead(403);
+            res.end(JSON.stringify({ error: 'Team not found or not owned by you', code: 'FORBIDDEN' }));
+            return;
+          }
+
+          // Check no membership already exists
+          const existing = this.db.exec(
+            'SELECT id FROM memberships WHERE team_id = ? AND user_id = ?',
+            [teamId, userId]
+          );
+          if (existing.length > 0 && existing[0].values.length > 0) {
+            this.db.run('ROLLBACK');
+            res.writeHead(409);
+            res.end(JSON.stringify({ error: 'Membership already exists', code: 'ALREADY_MEMBER' }));
+            return;
+          }
+
+          // Create the membership (auditable recovery operation)
+          const membershipId = uuidv4();
+          this.db.run(
+            'INSERT INTO memberships (id, team_id, user_id, role, invited_at) VALUES (?, ?, ?, ? , datetime(\'now\'))',
+            [membershipId, teamId, userId, 'owner']
+          );
+
+          // Verify the insert succeeded
+          const verify = this.db.exec(
+            'SELECT id, user_id, role FROM memberships WHERE id = ?',
+            [membershipId]
+          );
+          if (verify.length === 0 || verify[0].values.length === 0) {
+            this.db.run('ROLLBACK');
+            res.writeHead(500);
+            res.end(JSON.stringify({ error: 'Membership could not be created', code: 'MEMBERSHIP_CREATE_FAILED' }));
+            return;
+          }
+
+          this.db.run('COMMIT');
+
+          res.end(JSON.stringify({
+            success: true,
+            membershipId,
+            teamId,
+            userId,
+            role: 'owner',
+            recoveredAt: new Date().toISOString(),
+          }));
+        } catch (err: any) {
+          try { this.db.run('ROLLBACK'); } catch { /* rollback may already be in progress */ }
+          throw err;
+        }
+      } catch (err: any) {
+        if (err.message && err.message.includes('UNIQUE')) {
+          res.writeHead(409);
+          res.end(JSON.stringify({ error: 'Membership already exists', code: 'ALREADY_MEMBER' }));
+          return;
+        }
+        res.writeHead(500);
+        res.end(JSON.stringify({ error: err.message }));
+      }
+    });
   }
 
   private handleStart(req: IncomingMessage, res: ServerResponse, auth: AuthContext | null, teamId: string | null, userId: string | null): void {

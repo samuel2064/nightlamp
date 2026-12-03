@@ -467,4 +467,95 @@ describe('Onboarding API - Atomic Completion (release/noc-288-onboarding-tree)',
     const rows = db.exec("SELECT COUNT(*) FROM onboarding_sessions WHERE user_id = 'someone-else'");
     assert.strictEqual(rows[0].values[0][0], 0);
   });
+
+  // ── Recovery path tests ──
+  it('GET /api/onboarding/recovery/orphaned-teams identifies teams without membership', async () => {
+    // Create a team owned by user-recovery but with no membership (simulating pre-fix user)
+    db.run(`INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, 'free')`,
+      ['recovery-team-1', 'Legacy Team', 'legacy-team-1', 'user-recovery']);
+    db.run(`INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)`,
+      ['recovery-workspace-1', 'recovery-team-1']);
+    // Deliberately NO membership row
+
+    const res = await callAs('user-recovery', '/api/onboarding/recovery/orphaned-teams', { method: 'GET' });
+    assert.strictEqual(res.status, 200);
+    const data = await res.json() as any;
+    assert.strictEqual(data.success, true);
+    assert.strictEqual(data.userId, 'user-recovery');
+    assert.strictEqual(data.orphanedTeamCount, 1);
+    assert.strictEqual(data.teams[0].teamId, 'recovery-team-1');
+    assert.strictEqual(data.teams[0].ownerId, 'user-recovery');
+
+    // Another user should not see this user's orphaned teams
+    const res2 = await callAs('user-cross', '/api/onboarding/recovery/orphaned-teams', { method: 'GET' });
+    assert.strictEqual(res2.status, 200);
+    const data2 = await res2.json() as any;
+    assert.strictEqual(data2.orphanedTeamCount, 0);
+  });
+
+  it('GET /api/onboarding/recovery/orphaned-teams requires authentication', async () => {
+    const headers = new Headers();
+    headers.set('content-type', 'application/json');
+    const res = await fetchWithoutAuth(`http://127.0.0.1:${port}/api/onboarding/recovery/orphaned-teams`, {
+      method: 'GET',
+      headers,
+    });
+    // Auth middleware returns 401 before reaching the handler
+    assert.strictEqual(res.status, 401);
+  });
+
+  it('POST /api/onboarding/recovery/claim-membership creates membership for verified owner', async () => {
+    // Create a team owned by user-recovery with no membership
+    db.run(`INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, 'free')`,
+      ['recovery-team-2', 'Legacy Team 2', 'legacy-team-2', 'user-recovery']);
+    db.run(`INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)`,
+      ['recovery-workspace-2', 'recovery-team-2']);
+
+    const res = await callAs('user-recovery', '/api/onboarding/recovery/claim-membership', {
+      method: 'POST',
+      body: JSON.stringify({ teamId: 'recovery-team-2' }),
+    });
+    assert.strictEqual(res.status, 200);
+    const data = await res.json() as any;
+    assert.strictEqual(data.success, true);
+    assert.strictEqual(data.teamId, 'recovery-team-2');
+    assert.strictEqual(data.userId, 'user-recovery');
+    assert.strictEqual(data.role, 'owner');
+
+    // Verify membership exists in DB
+    const membership = db.exec('SELECT id, user_id, role FROM memberships WHERE team_id = ? AND user_id = ?',
+      ['recovery-team-2', 'user-recovery']);
+    assert.strictEqual(membership.length, 1);
+    assert.strictEqual(membership[0].values[0][2], 'owner');
+  });
+
+  it('POST /api/onboarding/recovery/claim-membership rejects non-owner', async () => {
+    // user-cross tries to claim membership on user-recovery's team
+    const res = await callAs('user-cross', '/api/onboarding/recovery/claim-membership', {
+      method: 'POST',
+      body: JSON.stringify({ teamId: 'recovery-team-2' }),
+    });
+    assert.strictEqual(res.status, 403);
+  });
+
+  it('POST /api/onboarding/recovery/claim-membership rejects missing team', async () => {
+    const res = await callAs('user-recovery', '/api/onboarding/recovery/claim-membership', {
+      method: 'POST',
+      body: JSON.stringify({ teamId: 'nonexistent-team' }),
+    });
+    assert.strictEqual(res.status, 403);
+  });
+
+  it('POST /api/onboarding/recovery/claim-membership does not create duplicate membership', async () => {
+    // Membership already exists from previous test
+    const res = await callAs('user-recovery', '/api/onboarding/recovery/claim-membership', {
+      method: 'POST',
+      body: JSON.stringify({ teamId: 'recovery-team-2' }),
+    });
+    assert.strictEqual(res.status, 409);
+
+    const count = db.exec('SELECT COUNT(*) FROM memberships WHERE team_id = ? AND user_id = ?',
+      ['recovery-team-2', 'user-recovery']);
+    assert.strictEqual(count[0].values[0][0], 1);
+  });
 });
