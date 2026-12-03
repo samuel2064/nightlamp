@@ -308,7 +308,9 @@ describe('Onboarding API', () => {
     assert.strictEqual(res1.status, 200);
 
     const res2 = await callAs('user-dupe', `/api/onboarding/${sessionId}/complete`, { method: 'POST' });
-    assert.strictEqual(res2.status, 400);
+    assert.strictEqual(res2.status, 409, 'repeat completion returns 409 Conflict');
+    const dupBody = await res2.json() as any;
+    assert.strictEqual(dupBody.code, 'ALREADY_COMPLETED', 'repeat completion carries ALREADY_COMPLETED code');
   });
 
   it('POST /api/onboarding/:id/complete returns 404 for unknown session', async () => {
