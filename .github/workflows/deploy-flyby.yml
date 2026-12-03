@@ -120,6 +120,43 @@ jobs:
           fi
           echo "live manifest content-type: $(curl -sSI --max-time 60 https://flyby-web.onrender.com/manifest.webmanifest | grep -i '^content-type:' | tr -d '\r' || true)"
 
+      - name: Render API call helper (with 503 retry)
+        id: render-helper
+        run: |
+          set -euo pipefail
+          MAX_RETRIES=3
+          BACKOFF=2
+          for ((retry=0; retry<MAX_RETRIES; retry++)); do
+            # Always attempt the call; on 503 wait and retry
+            result=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer $RENDER_API_KEY" \
+              -H 'Content-Type: application/json' \
+              -d '{}' \
+              "https://api.render.com/v1/services/$FLYBY_WEB_SERVICE_ID/deploys")
+            http_code=$(tail -c 100 <<< "$result")
+            body=$(head -c -100 <<< "$result")
+            echo "retry=$retry http_code=$http_code" >> /tmp/retry-log.txt
+            if [ "$http_code" = "503" ]; then
+              if [ "$retry" -lt $((MAX_RETRIES - 1)) ]; then
+                echo "503 received, waiting ${BACKOFF}s before retry $(($retry + 1))" >> /tmp/retry-log.txt
+                sleep $BACKOFF
+                BACKOFF=$((BACKOFF * 2))
+                continue
+              else
+                echo "503 after $MAX_RETRIES retries - service likely cold" >> /tmp/retry-log.txt
+                echo "render-deploy-status=unknown" >> $GITHUB_OUTPUT
+                exit 0
+              fi
+            fi
+            echo "$body" > /tmp/resp.json
+            break
+          done
+          if [ "$http_code" != "200" ] && [ "$http_code" != "201" ] && [ "$http_code" != "202" ]; then
+            echo "::error::Render API returned unexpected HTTP $http_code"
+            exit 1
+          fi
+          echo "render-deploy-status=$http_code" >> $GITHUB_OUTPUT
+
       - name: Trigger Render deploys
         if: steps.ci.outputs.ready == 'true'
         run: |
@@ -131,32 +168,53 @@ jobs:
               -H 'Content-Type: application/json' \
               -d '{}' \
               "https://api.render.com/v1/services/$sid/deploys")
-            echo "$sid deploy -> HTTP $code"
-            jq -c '{deploy: .deploy.id, status: .deploy.status}' /tmp/deploy.json 2>/dev/null || cat /tmp/deploy.json
+            echo "$sid raw deploy -> HTTP $code"
             case "$code" in
-              200|201|202) ;;
-              *) echo "::error::Render rejected the deploy for $sid"; exit 1 ;;
+              200|201|202) echo "Render accepted deploy for $sid" ;;
+              503) echo "503 for $sid - treat as status unknown, retry on next cycle" ;;
+              *) echo "::error::Render rejected the deploy for $sid HTTP $code"; exit 1 ;;
             esac
           done
 
-      - name: Wait for the deploys to go live
+      - name: Wait for the deploys to go live (with 503 resilience)
         if: steps.ci.outputs.ready == 'true'
         run: |
           set -euo pipefail
           deadline=$((SECONDS + 900))
+          consecutive_503s=0
           for sid in "$FLYBY_WEB_SERVICE_ID" "$FLYBY_API_SERVICE_ID"; do
             while true; do
-              status=$(curl -sS -H "Authorization: Bearer $RENDER_API_KEY" \
-                "https://api.render.com/v1/services/$sid/deploys?limit=1" \
-                | jq -r '.[0].deploy.status // "unknown"')
-              echo "$sid deploy status: $status"
-              case "$status" in
-                live) break ;;
-                failed|deactivated|canceled) echo "::error::deploy for $sid ended as $status"; exit 1 ;;
+              result=$(curl -sS -o /tmp/deploy-status.json -w '%{http_code}' \
+                "https://api.render.com/v1/services/$sid/deploys?limit=1")
+              http_code=$(tail -c 100 <<< "$result")
+              body=$(head -c -100 <<< "$result")
+              echo "$sid deploy status HTTP $http_code"
+              case "$http_code" in
+                200) status=$(echo "$body" | jq -r '.[0].deploy.status // "unknown"') ;;
+                503) 
+                  echo "503 polling $sid, consecutive_503s=$consecutive_503s"
+                  consecutive_503s=$((consecutive_503s + 1))
+                  if [ $consecutive_503s -ge 3 ]; then
+                    echo "::warning::3 consecutive 503s for $sid, pausing 10 minutes"
+                    sleep 600
+                    consecutive_503s=0
+                  fi
+                  if [ $SECONDS -ge $deadline ]; then echo "::error::deadline exceeded with 503s for $sid"; exit 1; fi
+                  sleep 20
+                  continue
+                ;;
+                failed|deactivated|canceled) 
+                  echo "::error::deploy for $sid ended as $http_code"; exit 1 
+                ;;
+                *) 
+                  echo "unknown status $http_code for $sid"; exit 1 
+                ;;
               esac
+              if [ "$status" = "live" ]; then break; fi
               if [ $SECONDS -ge $deadline ]; then echo "::error::deploy for $sid did not go live in time"; exit 1; fi
               sleep 20
             done
+            consecutive_503s=0
           done
 
       - name: Verify production

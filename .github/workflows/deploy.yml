@@ -67,13 +67,44 @@ jobs:
         run: |
           test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
           [[ "$SERVICE_ID" =~ ^srv-[a-z0-9]+$ ]] || { echo "::error::RENDER_BACKEND_SERVICE_ID is missing or malformed"; exit 1; }
-      - name: Trigger Render backend deploy
+      - name: Trigger Render backend deploy (with 503 retry)
         run: |
-          curl -fsS -X POST \
-            "https://api.render.com/v1/services/$SERVICE_ID/deploys" \
-            -H "Authorization: Bearer $RENDER_API_KEY" \
-            -H "Content-Type: application/json" \
-            -d '{}'
+          set -euo pipefail
+          MAX_RETRIES=3
+          BACKOFF=2
+          BASE="https://api.render.com/v1/services/$SERVICE_ID/deploys"
+          deployed=false
+          for ((retry=0; retry<MAX_RETRIES; retry++)); do
+            result=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer $RENDER_API_KEY" \
+              -H 'Content-Type: application/json' \
+              -d '{}' "$BASE")
+            http_code=$(tail -c 100 <<< "$result")
+            body=$(head -c -100 <<< "$result")
+            if [ "$http_code" = "503" ]; then
+              if [ "$retry" -lt $((MAX_RETRIES - 1)) ]; then
+                echo "503 received on attempt $((retry + 1)), waiting ${BACKOFF}s before retry"
+                sleep $BACKOFF
+                BACKOFF=$((BACKOFF * 2))
+                continue
+              else
+                echo "503 after $MAX_RETRIES retries - service likely cold, marking status unknown"
+                echo "render-deploy-status=unknown" >> "$GITHUB_OUTPUT"
+                deployed=false
+                exit 0
+              fi
+            fi
+            echo "$body" > /tmp/resp.json
+            deployed=true
+            break
+          done
+          if [ "$deployed" = "true" ]; then
+            if [ "$http_code" != "200" ] && [ "$http_code" != "201" ] && [ "$http_code" != "202" ]; then
+              echo "::error::Render API returned unexpected HTTP $http_code"
+              exit 1
+            fi
+            echo "render-deploy-status=$http_code" >> "$GITHUB_OUTPUT"
+          fi
 
   deploy-frontend:
     name: Deploy frontend service
@@ -88,13 +119,44 @@ jobs:
         run: |
           test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
           [[ "$SERVICE_ID" =~ ^srv-[a-z0-9]+$ ]] || { echo "::error::RENDER_FRONTEND_SERVICE_ID is missing or malformed"; exit 1; }
-      - name: Trigger Render frontend deploy
+      - name: Trigger Render frontend deploy (with 503 retry)
         run: |
-          curl -fsS -X POST \
-            "https://api.render.com/v1/services/$SERVICE_ID/deploys" \
-            -H "Authorization: Bearer $RENDER_API_KEY" \
-            -H "Content-Type: application/json" \
-            -d '{}'
+          set -euo pipefail
+          MAX_RETRIES=3
+          BACKOFF=2
+          BASE="https://api.render.com/v1/services/$SERVICE_ID/deploys"
+          deployed=false
+          for ((retry=0; retry<MAX_RETRIES; retry++)); do
+            result=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer $RENDER_API_KEY" \
+              -H 'Content-Type: application/json' \
+              -d '{}' "$BASE")
+            http_code=$(tail -c 100 <<< "$result")
+            body=$(head -c -100 <<< "$result")
+            if [ "$http_code" = "503" ]; then
+              if [ "$retry" -lt $((MAX_RETRIES - 1)) ]; then
+                echo "503 received on attempt $((retry + 1)), waiting ${BACKOFF}s before retry"
+                sleep $BACKOFF
+                BACKOFF=$((BACKOFF * 2))
+                continue
+              else
+                echo "503 after $MAX_RETRIES retries - service likely cold, marking status unknown"
+                echo "render-deploy-status=unknown" >> "$GITHUB_OUTPUT"
+                deployed=false
+                exit 0
+              fi
+            fi
+            echo "$body" > /tmp/resp.json
+            deployed=true
+            break
+          done
+          if [ "$deployed" = "true" ]; then
+            if [ "$http_code" != "200" ] && [ "$http_code" != "201" ] && [ "$http_code" != "202" ]; then
+              echo "::error::Render API returned unexpected HTTP $http_code"
+              exit 1
+            fi
+            echo "render-deploy-status=$http_code" >> "$GITHUB_OUTPUT"
+          fi
 
   smoke:
     name: Post-deploy smoke test

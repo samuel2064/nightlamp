@@ -8,11 +8,12 @@ $ErrorActionPreference = 'Stop'
 $Repo = 'D:\paperclip-pre-migration-restore\paperclip403-test-home\instances\default\workspaces\db225962-9ac2-4851-ac9b-0b88b50c7ae0\nightlamp-p0'
 $Api = 'https://nightlamp-api.onrender.com'
 $Web = 'https://nightlamp-frontend.onrender.com'
-$browser = @{ Accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }
+$browser = @{ Accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*q=0.8' }
 
 function Get-Status([string]$url, [string]$method = 'GET', [string]$body = '', [hashtable]$extraHeaders = $null) {
   $headers = @{}
   if ($extraHeaders) { foreach ($k in $extraHeaders.Keys) { $headers[$k] = $extraHeaders[$k] } }
+  $consecutive503 = 0
   for ($attempt = 1; $attempt -le 4; $attempt++) {
     try {
       if ($method -eq 'POST') {
@@ -20,7 +21,19 @@ function Get-Status([string]$url, [string]$method = 'GET', [string]$body = '', [
       } else {
         $r = Invoke-WebRequest -Uri $url -Method GET -Headers $headers -TimeoutSec 60 -UseBasicParsing
       }
-      return @{ status = [int]$r.StatusCode; body = $r.Content }
+      if ($r.StatusCode -eq 503) {
+        $consecutive503++
+        if ($consecutive503 -ge 3) {
+          Write-Warning "Render 503 after 3 retries - service likely cold, marking status unknown"
+          return @{ status = 0; body = '503 after retries; service likely cold'; is503 = $true }
+        }
+        $backoff = [math]::Pow(2, $attempt)
+        Write-Warning "Render 503 on attempt $attempt, waiting ${backoff}s before retry..."
+        Start-Sleep -Seconds $backoff
+        continue
+      }
+      $consecutive503 = 0
+      return @{ status = [int]$r.StatusCode; body = $r.Content; is503 = $false }
     } catch {
       $resp = $_.Exception.Response
       if ($resp) {
@@ -30,16 +43,29 @@ function Get-Status([string]$url, [string]$method = 'GET', [string]$body = '', [
           $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
           $text = $reader.ReadToEnd()
         } catch { }
-        return @{ status = $code; body = $text }
+        if ($code -eq 503) {
+          $consecutive503++
+          if ($consecutive503 -ge 3) {
+            Write-Warning "Render 503 after 3 retries - service likely cold, marking status unknown"
+            return @{ status = 0; body = '503 after retries; service likely cold'; is503 = $true }
+          }
+          $backoff = [math]::Pow(2, $attempt)
+          Write-Warning "Render 503 on attempt $attempt, waiting ${backoff}s before retry..."
+          Start-Sleep -Seconds $backoff
+          continue
+        }
+        return @{ status = $code; body = $text; is503 = $false }
       }
       if ($attempt -lt 4) {
-        Start-Sleep -Seconds 10
+        $backoff = [math]::Pow(2, $attempt)
+        Write-Warning "Error on attempt $attempt, waiting ${backoff}s before retry: $($_.Exception.Message)"
+        Start-Sleep -Seconds $backoff
         continue
       }
-      return @{ status = 0; body = $_.Exception.Message }
+      return @{ status = 0; body = $_.Exception.Message; is503 = $false }
     }
   }
-  return @{ status = 0; body = 'unreachable' }
+  return @{ status = 0; body = 'unreachable'; is503 = $false }
 }
 
 function Show([string]$label, [hashtable]$r, [int[]]$expected) {
@@ -134,4 +160,3 @@ if ($passed -eq $results.Count) {
 } else {
   Write-Output 'VERDICT: something is wrong - fix forward, do not roll back (a rollback restores the no-gate build).'
 }
-
