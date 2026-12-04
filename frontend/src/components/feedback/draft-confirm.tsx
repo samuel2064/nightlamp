@@ -10,17 +10,22 @@ import { Button } from '@/components/ui/button'
 export function DraftDiscardConfirm({
   onKeepEditing,
   onDiscard,
+  label = 'Discard your answers?',
+  message = 'Your answers are not saved yet.',
 }: {
   onKeepEditing: () => void
   onDiscard: () => void
+  /** Accessible name of the confirm; name it for the draft being discarded. */
+  label?: string
+  message?: string
 }) {
   return (
     <div
       role="alertdialog"
-      aria-label="Discard your answers?"
+      aria-label={label}
       className="flex flex-col gap-3 rounded-md border border-border bg-muted/50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
     >
-      <p className="text-sm text-muted-foreground">Your answers are not saved yet.</p>
+      <p className="text-sm text-muted-foreground">{message}</p>
       <div className="flex shrink-0 gap-2">
         <Button variant="ghost" onClick={onKeepEditing} className="min-h-11 sm:min-w-28">
           Keep editing

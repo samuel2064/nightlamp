@@ -14,6 +14,8 @@ import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { trpc } from '@/lib/trpc'
 import { useUnsavedWorkReporter } from '@/components/feedback/survey-provider'
+import { DraftDiscardConfirm } from '@/components/feedback/draft-confirm'
+import { FOCUSABLE_SELECTOR, modalCloseDecision, modalTabTarget } from '@/lib/ui/modal-dialog'
 
 // TODO: Backend API for creating monitors is not yet implemented.
 // When available, add a `create` mutation to monitorsRouter and backend service.
@@ -91,7 +93,10 @@ export function AddAppWizard({ onClose, onSuccess }: { onClose: () => void; onSu
   const [errors, setErrors] = useState<Partial<Record<keyof WizardData, string>>>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [testResult, setTestResult] = useState<'idle' | 'running' | 'success' | 'error'>('idle')
+  const [confirming, setConfirming] = useState(false)
   const reportUnsavedWork = useUnsavedWorkReporter()
+  const cardRef = React.useRef<HTMLDivElement>(null)
+  const openerRef = React.useRef<Element | null>(null)
 
   // Unsaved wizard work suppresses automatic survey prompts: a prompt must
   // never interrupt a founder halfway through setting up a monitor.
@@ -103,6 +108,51 @@ export function AddAppWizard({ onClose, onSuccess }: { onClose: () => void; onSu
   useEffect(() => {
     return () => reportUnsavedWork(false)
   }, [reportUnsavedWork])
+
+  // Modal semantics (NOC-242 static audit): the wizard is a hand-rolled
+  // overlay, so it carries the dialog contract itself - keyboard focus enters
+  // the card on open and returns to the opener on close.
+  useEffect(() => {
+    openerRef.current = document.activeElement
+    const focusables = cardRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? []
+    focusables[0]?.focus()
+    return () => {
+      const opener = openerRef.current
+      if (opener instanceof HTMLElement) opener.focus()
+    }
+  }, [])
+
+  // A close request (Escape, backdrop, close button) never silently discards
+  // dirty wizard work: the user confirms. A submitting wizard ignores close
+  // requests; Escape while confirming means "keep editing".
+  const requestClose = React.useCallback(() => {
+    const decision = modalCloseDecision(hasUnsavedWork, isSubmitting)
+    if (decision === 'confirm') setConfirming(true)
+    else if (decision === 'close') onClose()
+  }, [hasUnsavedWork, isSubmitting, onClose])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (confirming) setConfirming(false)
+      else requestClose()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [confirming, requestClose])
+
+  // Tab and Shift+Tab stay inside the card and wrap at both ends.
+  const trapTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return
+    const card = cardRef.current
+    if (!card) return
+    const focusables = Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+    const activeIndex = focusables.findIndex((el) => el === document.activeElement)
+    const target = modalTabTarget(event.shiftKey, activeIndex, focusables.length)
+    if (target === null) return
+    event.preventDefault()
+    focusables[target].focus()
+  }
 
   // TODO: Replace with real tRPC mutation when backend supports monitor creation
   // const createMonitor = trpc.monitors.create.useMutation({
@@ -267,14 +317,21 @@ export function AddAppWizard({ onClose, onSuccess }: { onClose: () => void; onSu
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
         className="absolute inset-0 bg-black/50"
-        onClick={() => { resetWizard(); onClose(); }}
+        onClick={requestClose}
         aria-hidden
       />
-      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-surface-primary border border-border rounded-xl shadow-elevation-3">
+      <div
+        ref={cardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-app-wizard-title"
+        onKeyDown={trapTab}
+        className="relative w-full max-w-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto bg-surface-primary border border-border rounded-xl shadow-elevation-3 pb-[env(safe-area-inset-bottom)]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-6 py-4">
           <div>
-            <h2 className="text-lg font-semibold">Add New App</h2>
+            <h2 id="add-app-wizard-title" className="text-lg font-semibold">Add New App</h2>
             <p className="text-sm text-muted-foreground">
               Step {currentStepIndex + 1} of {steps.length}: {steps[currentStepIndex].label}
             </p>
@@ -282,13 +339,26 @@ export function AddAppWizard({ onClose, onSuccess }: { onClose: () => void; onSu
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => { resetWizard(); onClose(); }}
+            onClick={requestClose}
             aria-label="Close wizard"
             disabled={isSubmitting}
           >
             <X className="size-4" />
           </Button>
         </div>
+
+        {/* Confirm before discard: dirty wizard work is never thrown away
+            silently, whatever the close path was. */}
+        {confirming ? (
+          <div className="px-6 pt-4">
+            <DraftDiscardConfirm
+              label="Discard this app setup?"
+              message="Your app details are not saved yet."
+              onKeepEditing={() => setConfirming(false)}
+              onDiscard={() => { setConfirming(false); onClose() }}
+            />
+          </div>
+        ) : null}
 
         {/* Progress Indicator */}
         <div className="border-b border-border px-6 py-3">
