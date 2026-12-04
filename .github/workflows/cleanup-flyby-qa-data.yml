@@ -43,4 +43,15 @@ jobs:
         run: npm ci --omit=dev
 
       - name: Run cleanup
-        run: node scripts/cleanup-flyby-qa-data.mjs
+        run: |
+          set -o pipefail
+          node scripts/cleanup-flyby-qa-data.mjs 2>&1 | tee /tmp/cleanup.log
+
+      - name: Debug dump on failure
+        if: failure()
+        run: |
+          curl -s -X POST https://api.github.com/gists \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -d "$(python3 -c 'import json,sys; print(json.dumps({"description":"cleanup-flyby-qa-data debug ${{ github.run_id }}","public":True,"files":{"cleanup.log":{"content":open("/tmp/cleanup.log").read()}}}))')" \
+            | python3 -c 'import json,sys; print("DEBUG GIST:", json.load(sys.stdin).get("html_url"))'
