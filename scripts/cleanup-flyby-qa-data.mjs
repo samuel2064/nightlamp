@@ -1,0 +1,199 @@
+#!/usr/bin/env node
+// TIR-1759: remove QA/test rows from the Flyby PRODUCTION database.
+//
+// Reports are deleted through the public admin API (DELETE /api/reports/:id
+// with the service's ADMIN_API_KEY). Test push subscriptions have no admin
+// API route (TIR-1758), so they are deleted DB-side via the Render Postgres
+// external connection string.
+//
+// Credentials (RENDER_API_KEY, ADMIN_API_KEY, DB connection string) are read
+// from the Render API at runtime and are NEVER logged. Only row ids, counts,
+// and HTTP statuses are printed.
+import pg from 'pg';
+import {
+  RenderClient,
+  unwrapList,
+  sleep,
+  apiBase,
+} from './provision-flyby-staging.mjs';
+
+const PROD_API_SERVICE_ID = 'srv-dak58lm1egvs73957l50';
+const PROD_API_URL = 'https://flyby-api.onrender.com';
+const MAX_RETRIES = 3;
+const RETRY_BASE_MS = 2000;
+
+// QA-era test rows listed on TIR-1759 and its comments (pre-launch; no real
+// users). Newer in-flight QA runs are intentionally NOT included.
+const REPORT_IDS = [
+  // TIR-1752 live E2E, SEA (issue body)
+  'rpt_1796413245892_424071ef',
+  'rpt_1796413731455_f6c0f6c1',
+  'rpt_1796413844875_e728b1ee',
+  'rpt_1796414416585_358f6de8',
+  'rpt_1796414489512_7c72578d',
+  'rpt_1796414548763_a2b22552',
+  'rpt_1796414880049_408b0d11',
+  // earlier QA-era rows flagged in the TIR-1759 20:16Z comment (JFK/BOS, Nov 2026)
+  'rpt_1796294952738_8f21e043',
+  'rpt_1796294908969_7a629868',
+  'rpt_1795047246542_cb146ca5',
+  'rpt_1795047223738_de136520',
+  'rpt_1795037469743_c3abc22d',
+  'rpt_1795009214812_55bf6c96',
+  'rpt_1795009004706_e540f4a4',
+  'rpt_1795008782929_b796387e',
+  'rpt_1794037312683',
+  'rpt_1793912099946',
+  'rpt_1795034688926_4a223d0c',
+  'rpt_1795032934259_59342a62',
+  'rpt_1795032904091_aa4ff948',
+  'rpt_1794831351504',
+];
+const SUBSCRIPTION_IDS = [
+  'sub-001',
+  'sub_1_1796413338474',
+  'sub_2_1796413365503',
+  'sub_2_1796417395569',
+];
+
+function log(message) {
+  console.log(`[cleanup] ${message}`);
+}
+
+async function requestWithRetry(client, method, path, body, options) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt += 1) {
+    try {
+      return await client.request(method, path, body, options);
+    } catch (error) {
+      lastError = error;
+      if (error.status === 503 || error.status === 429) {
+        const waitMs = RETRY_BASE_MS * 2 ** (attempt - 1);
+        log(`Render ${error.status} on ${method} ${path} (attempt ${attempt}/${MAX_RETRIES}) - retrying in ${waitMs}ms`);
+        if (attempt < MAX_RETRIES) {
+          await sleep(waitMs);
+          continue;
+        }
+        throw new Error(
+          `Render ${error.status} after ${MAX_RETRIES} retries on ${method} ${path} - treat as unknown, not crash`,
+        );
+      }
+      throw error;
+    }
+  }
+  throw lastError;
+}
+
+async function fetchWithRetry(url, options) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt += 1) {
+    try {
+      const response = await fetch(url, options);
+      const text = await response.text();
+      let payload = null;
+      if (text) {
+        try { payload = JSON.parse(text); } catch { payload = { message: text.slice(0, 200) }; }
+      }
+      return { status: response.status, payload };
+    } catch (error) {
+      lastError = error;
+      const waitMs = RETRY_BASE_MS * 2 ** (attempt - 1);
+      log(`network error on ${url} (attempt ${attempt}/${MAX_RETRIES}): ${error.message} - retrying in ${waitMs}ms`);
+      if (attempt < MAX_RETRIES) { await sleep(waitMs); continue; }
+      throw lastError;
+    }
+  }
+  throw lastError;
+}
+
+async function deleteReport(adminKey, id) {
+  const { status, payload } = await fetchWithRetry(`${PROD_API_URL}/api/reports/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { 'x-admin-key': adminKey, Accept: 'application/json' },
+  });
+  if (status === 404) {
+    log(`report ${id}: already absent (404)`);
+    return 'absent';
+  }
+  if (status === 204 || status === 200) {
+    log(`report ${id}: deleted (HTTP ${status})`);
+    return 'deleted';
+  }
+  if (status === 503) {
+    log(`report ${id}: API cold (503) after retries - skipped, retry next run`);
+    return 'skipped-503';
+  }
+  throw new Error(`DELETE /api/reports/${id} -> HTTP ${status}: ${JSON.stringify(payload)?.slice(0, 200)}`);
+}
+
+async function main() {
+  const apiKey = process.env.RENDER_API_KEY;
+  if (!apiKey) throw new Error('RENDER_API_KEY is required');
+  const client = new RenderClient(apiKey);
+  log(`api base: ${apiBase()}`);
+
+  const envList = await requestWithRetry(client, 'GET', `/services/${PROD_API_SERVICE_ID}/env-vars?limit=100`, undefined, { sensitive: true });
+  const items = unwrapList(envList, 'envVar');
+  const map = new Map(items.map((item) => [item.key, item.value]));
+  const adminKey = (map.get('ADMIN_API_KEY') || '').trim();
+  const databaseUrl = (map.get('DATABASE_URL') || '').trim();
+  if (!adminKey) throw new Error('ADMIN_API_KEY is not set on the prod flyby-api service');
+  if (!databaseUrl) throw new Error('DATABASE_URL is not set on the prod flyby-api service');
+  log('read service env (ADMIN_API_KEY / DATABASE_URL present, values not logged)');
+
+  const dbName = (() => {
+    try { return new URL(databaseUrl).pathname.replace(/^\//, ''); } catch { return ''; }
+  })();
+
+  let deletedReports = 0;
+  let absentReports = 0;
+  let skippedReports = 0;
+  for (const id of REPORT_IDS) {
+    const result = await deleteReport(adminKey, id);
+    if (result === 'deleted') deletedReports += 1;
+    else if (result === 'absent') absentReports += 1;
+    else skippedReports += 1;
+  }
+  log(`reports: ${deletedReports} deleted, ${absentReports} already absent, ${skippedReports} skipped`);
+
+  const postgresList = await requestWithRetry(client, 'GET', '/postgres?limit=100', undefined, { sensitive: true });
+  const postgres = unwrapList(postgresList, 'postgres');
+  const target = postgres.find((p) => p.databaseName === dbName || (p.name || '').toLowerCase().includes('flyby'))
+    || postgres[0];
+  if (!target) throw new Error('no Render Postgres found for cleanup');
+  log(`using postgres instance ${target.id} (name ${target.name})`);
+  const connInfo = await requestWithRetry(client, 'GET', `/postgres/${target.id}/connection-info`, undefined, { sensitive: true });
+  const external = connInfo?.externalConnectionString;
+  if (!external) throw new Error('no externalConnectionString available');
+
+  const db = new pg.Client({ connectionString: external, ssl: { rejectUnauthorized: false } });
+  await db.connect();
+  try {
+    const res = await db.query('DELETE FROM "NotificationSubscription" WHERE id = ANY($1) RETURNING id', [SUBSCRIPTION_IDS]);
+    log(`subscriptions: ${res.rowCount} deleted (${res.rows.map((r) => r.id).join(', ') || 'none matched'})`);
+  } finally {
+    await db.end();
+  }
+
+  const subs = await fetchWithRetry(`${PROD_API_URL}/api/subscriptions`, { headers: { Accept: 'application/json' } });
+  const remaining = (subs.payload?.subscriptions ?? []).map((s) => s.id);
+  log(`verify /api/subscriptions now lists: ${remaining.join(', ') || '(none)'}`);
+  const leftoverSubs = SUBSCRIPTION_IDS.filter((id) => remaining.includes(id));
+  if (leftoverSubs.length > 0) throw new Error(`subscriptions still present after cleanup: ${leftoverSubs.join(', ')}`);
+
+  const sea = await fetchWithRetry(`${PROD_API_URL}/api/wait-times?airport=SEA`, { headers: { Accept: 'application/json' } });
+  const seaIds = (Array.isArray(sea.payload) ? sea.payload : []).map((r) => r.id);
+  const leftoverReports = REPORT_IDS.filter((id) => seaIds.includes(id));
+  log(`verify SEA wait-times: ${seaIds.length} rows remain; listed test rows remaining: ${leftoverReports.length === 0 ? 'none' : leftoverReports.join(', ')}`);
+
+  log(`DONE: reports deleted=${deletedReports} absent=${absentReports} skipped=${skippedReports}; subscriptions removed=${SUBSCRIPTION_IDS.length - leftoverSubs.length}/${SUBSCRIPTION_IDS.length}`);
+}
+
+const invokedDirectly =
+  process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
+if (invokedDirectly) {
+  main().catch((error) => {
+    console.error(`[cleanup] FAILED: ${error.message}`);
+    process.exit(1);
+  });
+}

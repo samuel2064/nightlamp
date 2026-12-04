@@ -1,0 +1,43 @@
+name: Cleanup Flyby QA test data (prod)
+
+# TIR-1759: delete the QA/test wait-time reports (admin DELETE /api/reports/:id)
+# and test push subscriptions (DB-side, no admin route - TIR-1758) from the
+# production Flyby API. Credentials are read from the Render API at runtime
+# with the ops-repo RENDER_API_KEY and are never logged. Only row ids, counts,
+# and HTTP statuses are printed.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/cleanup-flyby-qa-data.yml
+      - scripts/cleanup-flyby-qa-data.mjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cleanup-flyby-qa-data
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Delete QA test rows from prod Flyby
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Preflight
+        run: |
+          test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
+          echo "preflight ok"
+
+      - name: Run cleanup
+        run: node scripts/cleanup-flyby-qa-data.mjs
