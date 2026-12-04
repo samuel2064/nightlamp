@@ -49,6 +49,8 @@ jobs:
 
       - name: Debug dump on failure
         if: failure()
+        permissions:
+          contents: write
         run: |
           cp /tmp/cleanup.log cleanup-debug.log
           git config user.email "ops@nightlamp.local"
