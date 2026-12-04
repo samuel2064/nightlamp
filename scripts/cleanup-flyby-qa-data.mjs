@@ -107,23 +107,33 @@ async function fetchWithRetry(url, options) {
 }
 
 async function deleteReport(adminKey, id) {
-  const { status, payload } = await fetchWithRetry(`${PROD_API_URL}/api/reports/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    headers: { 'x-admin-key': adminKey, Accept: 'application/json' },
-  });
-  if (status === 404) {
-    log(`report ${id}: already absent (404)`);
-    return 'absent';
+  let lastStatus = 0;
+  let lastPayload = null;
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt += 1) {
+    const { status, payload } = await fetchWithRetry(`${PROD_API_URL}/api/reports/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'x-admin-key': adminKey, Accept: 'application/json' },
+    });
+    lastStatus = status;
+    lastPayload = payload;
+    if (status === 404) {
+      log(`report ${id}: already absent (404)`);
+      return 'absent';
+    }
+    if (status === 204 || status === 200) {
+      log(`report ${id}: deleted (HTTP ${status})`);
+      return 'deleted';
+    }
+    if (status === 503 || status === 429) {
+      const waitMs = RETRY_BASE_MS * 2 ** (attempt - 1);
+      log(`report ${id}: API HTTP ${status} (attempt ${attempt}/${MAX_RETRIES}) - retrying in ${waitMs}ms`);
+      if (attempt < MAX_RETRIES) { await sleep(waitMs); continue; }
+      log(`report ${id}: API still HTTP ${status} after retries - skipped, retry next run`);
+      return 'skipped-503';
+    }
+    throw new Error(`DELETE /api/reports/${id} -> HTTP ${status}: ${JSON.stringify(payload)?.slice(0, 200)}`);
   }
-  if (status === 204 || status === 200) {
-    log(`report ${id}: deleted (HTTP ${status})`);
-    return 'deleted';
-  }
-  if (status === 503) {
-    log(`report ${id}: API cold (503) after retries - skipped, retry next run`);
-    return 'skipped-503';
-  }
-  throw new Error(`DELETE /api/reports/${id} -> HTTP ${status}: ${JSON.stringify(payload)?.slice(0, 200)}`);
+  throw new Error(`DELETE /api/reports/${id} -> HTTP ${lastStatus}: ${JSON.stringify(lastPayload)?.slice(0, 200)}`);
 }
 
 async function main() {
@@ -156,7 +166,15 @@ async function main() {
   }
   log(`reports: ${deletedReports} deleted, ${absentReports} already absent, ${skippedReports} skipped`);
 
-  const postgresList = await requestWithRetry(client, 'GET', '/postgres?limit=100', undefined, { sensitive: true });
+  const service = await requestWithRetry(client, 'GET', `/services/${PROD_API_SERVICE_ID}`, undefined, { sensitive: true });
+  const ownerId = service?.service?.ownerId ?? service?.ownerId;
+  const postgresList = await requestWithRetry(
+    client,
+    'GET',
+    `/postgres?${ownerId ? `ownerId=${ownerId}&` : ''}limit=100`,
+    undefined,
+    { sensitive: true },
+  );
   const postgres = unwrapList(postgresList, 'postgres');
   const target = postgres.find((p) => p.databaseName === dbName || (p.name || '').toLowerCase().includes('flyby'))
     || postgres[0];
