@@ -26,6 +26,8 @@ jobs:
     name: Delete QA test rows from prod Flyby
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
     env:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
     steps:
@@ -49,8 +51,6 @@ jobs:
 
       - name: Debug dump on failure
         if: failure()
-        permissions:
-          contents: write
         run: |
           cp /tmp/cleanup.log cleanup-debug.log
           git config user.email "ops@nightlamp.local"
