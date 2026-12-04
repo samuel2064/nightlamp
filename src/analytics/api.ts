@@ -2,6 +2,7 @@ import { IncomingMessage, ServerResponse } from 'http';
 import { Database } from 'sql.js';
 import { createHash } from 'crypto';
 import { AuthContext } from '../api/auth';
+import { writeRefusal } from '../api/guards';
 import {
   ValidatedAnalyticsEvent,
   npsCategoryForScore,
@@ -94,8 +95,7 @@ export class AnalyticsApi {
 
   private requireAuth(res: ServerResponse, auth: AuthContext | null): AuthContext | null {
     if (!auth) {
-      res.writeHead(401);
-      res.end(JSON.stringify({ error: 'Authentication required', code: 'UNAUTHORIZED' }));
+      writeRefusal(res, 401, { error: 'Authentication required', code: 'UNAUTHORIZED' });
       return null;
     }
     return auth;

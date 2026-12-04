@@ -21,6 +21,42 @@ export class BackendTimeoutError extends Error {
   }
 }
 
+/**
+ * A refusal the backend answered, carried as a typed error.
+ *
+ * The status and the backend's own `code` are fields, not prose: a plain
+ * `Error` left the tRPC layer with nothing to classify, so a backend 401 and
+ * a backend 403 both reached the browser as HTTP 500 (NOC-457 F3). The
+ * message keeps the historical `Backend API error <status>: <body>` shape so
+ * the feedback classifier and the receipt lookup keep working.
+ */
+export class BackendApiError extends Error {
+  readonly kind = 'refusal'
+  readonly status: number
+  readonly code: string | null
+  readonly body: string
+  constructor(status: number, body: string) {
+    super(`Backend API error ${status}: ${body}`)
+    this.name = 'BackendApiError'
+    this.status = status
+    this.body = body
+    this.code = backendErrorCode(body)
+  }
+}
+
+/** The `code` the backend's refusal body carries, when it carries one. */
+function backendErrorCode(body: string): string | null {
+  try {
+    const parsed = JSON.parse(body)
+    if (parsed && typeof parsed === 'object' && typeof parsed.code === 'string') {
+      return parsed.code
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 import type { DiagnosticEntry, PlaybookExecution } from '@/components/playbook/types'
 import type { FeedbackReceipt, FeedbackSubmission } from '@/lib/feedback/contract'
 
@@ -220,7 +256,7 @@ export function createBackendClient(token: string | null): BackendClient {
     }
     if (!res.ok) {
       const body = await res.text()
-      throw new Error(`Backend API error ${res.status}: ${body}`)
+      throw new BackendApiError(res.status, body)
     }
     return res.json()
   }

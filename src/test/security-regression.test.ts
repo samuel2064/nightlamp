@@ -357,7 +357,9 @@ describe('P0 security regression gate', () => {
         method: 'PATCH',
         body: { settings: { marker: 'changed' } },
       });
-      assert.strictEqual(res.status, 403);
+      // Fail closed: the refusal does not reveal that the team exists
+      // (NOC-457 F2).
+      assert.strictEqual(res.status, 404);
       assert.strictEqual(
         scalar('SELECT settings FROM team_workspaces WHERE team_id = ?', [teamAId]),
         JSON.stringify({ marker: 'original' }),

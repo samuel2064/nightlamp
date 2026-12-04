@@ -355,9 +355,13 @@ server = startApiServer(db, { port: 0, stripeClient: mockStripeClient, stripeWeb
   });
 
   describe('Gap 5: Team workspace requires owner/admin', () => {
-    it('should return 403 for teamless caller on PATCH /api/teams/:id/workspace', async () => {
+    it('should fail closed for a teamless caller on PATCH /api/teams/:id/workspace', async () => {
       const res = await request(lonely, `/api/teams/${teamAId}/workspace`, { method: 'PATCH', body: { settings: {} } });
-      assert.strictEqual(res.status, 403);
+      // The team path scope fails closed: a team the caller cannot reach is
+      // indistinguishable from an absent one (NOC-457 F2).
+      assert.strictEqual(res.status, 404);
+      const body = await res.json() as any;
+      assert.strictEqual(body.code, 'NOT_FOUND');
     });
   });
 
