@@ -55,4 +55,4 @@ jobs:
           git config user.name "nightlamp-ops"
           git add cleanup-debug.log
           git commit -m "debug(ops): cleanup run log ${{ github.run_id }}" || true
-          git push origin main || true
+          git push origin HEAD:ops/cleanup-debug-log || true
