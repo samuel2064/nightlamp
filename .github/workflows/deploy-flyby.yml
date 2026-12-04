@@ -23,7 +23,7 @@ jobs:
   deploy:
     name: Deploy Flyby when main changed
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment: production
     env:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
@@ -180,9 +180,13 @@ jobs:
         if: steps.ci.outputs.ready == 'true'
         run: |
           set -euo pipefail
-          deadline=$((SECONDS + 900))
+          # 503 from the Render API means "cold/unknown", never a hard error.
+          # A 503 backlog must not fail this job: the Verify production step is
+          # the source of truth for whether the deploy actually went live.
+          deadline=$((SECONDS + 1200))
           consecutive_503s=0
           for sid in "$FLYBY_WEB_SERVICE_ID" "$FLYBY_API_SERVICE_ID"; do
+            status="unknown"
             while true; do
               result=$(curl -sS -o /tmp/deploy-status.json -w '%{http_code}' \
                 "https://api.render.com/v1/services/$sid/deploys?limit=1")
@@ -191,27 +195,44 @@ jobs:
               echo "$sid deploy status HTTP $http_code"
               case "$http_code" in
                 200) status=$(echo "$body" | jq -r '.[0].deploy.status // "unknown"') ;;
-                503) 
-                  echo "503 polling $sid, consecutive_503s=$consecutive_503s"
+                503|429)
+                  echo "$http_code polling $sid, consecutive_503s=$consecutive_503s"
                   consecutive_503s=$((consecutive_503s + 1))
                   if [ $consecutive_503s -ge 3 ]; then
-                    echo "::warning::3 consecutive 503s for $sid, pausing 10 minutes"
-                    sleep 600
+                    echo "::warning::3 consecutive $http_code responses for $sid, pausing 2 minutes"
+                    sleep 120
                     consecutive_503s=0
                   fi
-                  if [ $SECONDS -ge $deadline ]; then echo "::error::deadline exceeded with 503s for $sid"; exit 1; fi
+                  if [ $SECONDS -ge $deadline ]; then
+                    echo "::warning::deadline exceeded while Render API answered $http_code for $sid - deploy status unknown, continuing to production verification"
+                    status="unknown"
+                    break
+                  fi
                   sleep 20
                   continue
                 ;;
-                failed|deactivated|canceled) 
-                  echo "::error::deploy for $sid ended as $http_code"; exit 1 
+                failed|deactivated|canceled)
+                  echo "::error::deploy for $sid ended as $status"; exit 1
                 ;;
-                *) 
-                  echo "unknown status $http_code for $sid"; exit 1 
+                *)
+                  echo "::warning::unexpected HTTP $http_code polling $sid - treating as unknown and retrying"
+                  if [ $SECONDS -ge $deadline ]; then
+                    echo "::warning::deadline exceeded with HTTP $http_code for $sid - deploy status unknown, continuing to production verification"
+                    status="unknown"
+                    break
+                  fi
+                  sleep 20
+                  continue
                 ;;
               esac
               if [ "$status" = "live" ]; then break; fi
-              if [ $SECONDS -ge $deadline ]; then echo "::error::deploy for $sid did not go live in time"; exit 1; fi
+              if [ "$status" = "build_failed" ] || [ "$status" = "deactivated" ] || [ "$status" = "canceled" ]; then
+                echo "::error::deploy for $sid ended as $status"; exit 1
+              fi
+              if [ $SECONDS -ge $deadline ]; then
+                echo "::warning::deploy for $sid not reported live within the deadline (last status: $status) - continuing to production verification"
+                break
+              fi
               sleep 20
             done
             consecutive_503s=0
