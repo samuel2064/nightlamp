@@ -50,8 +50,9 @@ jobs:
       - name: Debug dump on failure
         if: failure()
         run: |
-          curl -s -X POST https://api.github.com/gists \
-            -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -d "$(python3 -c 'import json,sys; print(json.dumps({"description":"cleanup-flyby-qa-data debug ${{ github.run_id }}","public":True,"files":{"cleanup.log":{"content":open("/tmp/cleanup.log").read()}}}))')" \
-            | python3 -c 'import json,sys; print("DEBUG GIST:", json.load(sys.stdin).get("html_url"))'
+          cp /tmp/cleanup.log cleanup-debug.log
+          git config user.email "ops@nightlamp.local"
+          git config user.name "nightlamp-ops"
+          git add cleanup-debug.log
+          git commit -m "debug(ops): cleanup run log ${{ github.run_id }}" || true
+          git push origin main || true
