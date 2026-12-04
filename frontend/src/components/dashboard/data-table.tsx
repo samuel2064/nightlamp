@@ -140,7 +140,7 @@ export function DataTable<T extends { id: string }>({
                 <TableCell className="text-right">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-8 w-8">
+                      <Button variant="ghost" size="icon">
                         <MoreHorizontal className="h-4 w-4" aria-hidden />
                         <span className="sr-only">Actions</span>
                       </Button>
@@ -254,7 +254,7 @@ export function createMonitoringColumns<T extends {
       render: () => (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8">
+            <Button variant="ghost" size="icon">
               <MoreHorizontal className="h-4 w-4" aria-hidden />
               <span className="sr-only">Actions</span>
             </Button>

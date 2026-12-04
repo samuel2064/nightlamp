@@ -65,7 +65,7 @@ export function Sidebar({ className, onNavigate, onClose }: SidebarProps) {
           <Button
             variant="ghost"
             size="icon"
-            className="size-8 md:hidden"
+            className="md:hidden"
             onClick={onClose}
             aria-label="Close navigation"
           >

@@ -224,7 +224,6 @@ function UpdateRow({ update }: { update: DependencyUpdate }) {
           <Button
             variant="ghost"
             size="icon"
-            className="size-8"
             onClick={() => setExpanded(!expanded)}
             aria-expanded={expanded}
             aria-label={expanded ? 'Collapse details' : 'Expand details'}

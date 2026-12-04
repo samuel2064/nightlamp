@@ -282,7 +282,6 @@ export function AddAppWizard({ onClose, onSuccess }: { onClose: () => void; onSu
           <Button
             variant="ghost"
             size="icon"
-            className="size-8"
             onClick={() => { resetWizard(); onClose(); }}
             aria-label="Close wizard"
             disabled={isSubmitting}

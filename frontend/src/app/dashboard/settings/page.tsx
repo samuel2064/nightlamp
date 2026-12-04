@@ -282,10 +282,10 @@ function AppsTab({ rows }: { rows: MonitorRow[] }) {
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-1">
-                  <Button variant="ghost" size="icon" className="size-8" disabled title="Editing arrives with app connections" aria-label={`Edit ${m.name}`}>
+                  <Button variant="ghost" size="icon" disabled title="Editing arrives with app connections" aria-label={`Edit ${m.name}`}>
                     <Pencil className="size-3.5" />
                   </Button>
-                  <Button variant="ghost" size="icon" className="size-8" disabled title="Deletion arrives with app connections" aria-label={`Delete ${m.name}`}>
+                  <Button variant="ghost" size="icon" disabled title="Deletion arrives with app connections" aria-label={`Delete ${m.name}`}>
                     <Trash2 className="size-3.5" />
                   </Button>
                 </div>
