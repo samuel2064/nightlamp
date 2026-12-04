@@ -37,6 +37,7 @@ import { createPlaybookEngine } from '../playbook/engine';
 import { appRouter, createTRPCContextFromNodeRequest } from './trpc';
 import { ApiAuthError, AuthContext, TeamRole, assertTeamMembership, authenticateRequestAsync, requireRole, extractBearerToken } from './auth';
 import { tenantFilter, tenantOwnedFilter, rowBelongsToTenant, rowBelongsToScope, scopedTenantFilter, requireChannelOwnership } from './tenant';
+import { requireTenantScope, writeRefusal } from './guards';
 import { getBootId, describeActiveStorageMode, getDatabaseConfig, getSqliteDatabasePath, isPathOnPersistentMount, getPersistentMountPath, type PersistenceStatus } from '../db';
 import { getPersistenceControllerForDatabase } from '../db/persistence';
 import { resolveMountIdentity, resolveBuildIdentity, type MountIdentity } from '../db/mount-identity';
@@ -318,24 +319,6 @@ function isPublicEndpoint(path: string, method: string | undefined): boolean {
   return matchesEndpoint(path, method, PUBLIC_ENDPOINTS);
 }
 
-/**
- * Guard for resources that are always owned by a tenant.
- *
- * The monitoring tables have no owner column, so a signed-in user without a
- * team membership has no rows of its own. Those routes fail closed with 403
- * instead of answering with the unscoped bucket that every personal identity
- * shares (NOC-319).
- */
-function requireTenantScope(res: ServerResponse, teamId: string | null): boolean {
-  if (teamId !== null) return true;
-  res.writeHead(403);
-  res.end(JSON.stringify({
-    error: 'A team membership is required to access this resource',
-    code: 'FORBIDDEN',
-  }));
-  return false;
-}
-
 function buildEventsPayload(db: Database, params: URLSearchParams, teamId: string | null): { events: any[]; count: number; limit: number; offset: number } {
   const limit = Math.min(parseInt(params.get('limit') || '50', 10), 200);
   const offset = parseInt(params.get('offset') || '0', 10);
@@ -459,8 +442,9 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
         } catch (err: any) {
           if (err instanceof ApiAuthError) {
             if (!isPublicEndpoint(path, req.method)) {
-              res.writeHead(err.statusCode);
-              res.end(JSON.stringify({ error: err.message, code: err.code }));
+              // A 401 names the accepted scheme in `WWW-Authenticate`; a 403
+              // does not (RFC 9110 section 15.5.2, NOC-457 F1).
+              writeRefusal(res, err.statusCode, { error: err.message, code: err.code });
               return;
             }
             auth = null;
@@ -471,8 +455,7 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
       }
 
       if (!isPublicEndpoint(path, req.method) && !auth) {
-        res.writeHead(401);
-        res.end(JSON.stringify({ error: 'Authentication required', code: 'UNAUTHORIZED' }));
+        writeRefusal(res, 401, { error: 'Authentication required', code: 'UNAUTHORIZED' });
         return;
       }
 
@@ -481,26 +464,26 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
         if (teamPathMatch) {
           const requestedTeamId = teamPathMatch[1];
           const teamSubPath = teamPathMatch[2] || '';
-          const teamExists = db.exec('SELECT id FROM teams WHERE id = ?', [requestedTeamId]);
-          if (teamExists.length === 0 || teamExists[0].values.length === 0) {
-            res.writeHead(404);
-            res.end(JSON.stringify({ error: 'Team not found' }));
-            return;
-          }
           let teamRole: TeamRole;
           try {
             teamRole = assertTeamMembership(db, auth.userId, requestedTeamId);
           } catch (err: any) {
             if (err instanceof ApiAuthError) {
-              res.writeHead(err.statusCode);
-              res.end(JSON.stringify({ error: err.message, code: err.code }));
+              // Fail closed: the path scope answers exactly as it answers for
+              // an absent team, so a caller cannot confirm that a guessed id
+              // belongs to a real organisation (NOC-457 F2).
+              writeRefusal(res, 404, { error: 'Team not found', code: 'NOT_FOUND' });
               return;
             }
             throw err;
           }
+          const teamExists = db.exec('SELECT id FROM teams WHERE id = ?', [requestedTeamId]);
+          if (teamExists.length === 0 || teamExists[0].values.length === 0) {
+            writeRefusal(res, 404, { error: 'Team not found', code: 'NOT_FOUND' });
+            return;
+          }
           if (requiresTeamAdmin(teamSubPath, req.method) && !TEAM_ADMIN_ROLES.includes(teamRole)) {
-            res.writeHead(403);
-            res.end(JSON.stringify({ error: 'This operation requires elevated permissions', code: 'FORBIDDEN' }));
+            writeRefusal(res, 403, { error: 'This operation requires elevated permissions', code: 'FORBIDDEN' });
             return;
           }
         }
@@ -510,8 +493,7 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
             requireRole(auth, ['owner', 'admin']);
           } catch (err: any) {
             if (err instanceof ApiAuthError) {
-              res.writeHead(err.statusCode);
-              res.end(JSON.stringify({ error: err.message, code: err.code }));
+              writeRefusal(res, err.statusCode, { error: err.message, code: err.code });
               return;
             }
             throw err;

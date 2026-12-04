@@ -7,6 +7,7 @@ import { TierEnforcer } from './tier-enforcer';
 import { UsageTracker } from './usage';
 import { AuthContext, requireRole } from '../api/auth';
 import { tenantFilter, tenantOwnedFilter } from '../api/tenant';
+import { writeRefusal } from '../api/guards';
 
 /**
  * The role the billing surface exposes to the dashboard. It is derived from
@@ -51,8 +52,7 @@ export class BillingApi {
     // operation requires the server's verified auth context, even when called directly.
     if (path !== '/api/billing/webhook') {
       if (!auth) {
-        res.writeHead(401);
-        res.end(JSON.stringify({ error: 'Authentication required' }));
+        writeRefusal(res, 401, { error: 'Authentication required', code: 'UNAUTHORIZED' });
         return true;
       }
       if (['customerId', 'teamId', 'orgId', 'stripeCustomerId', 'subscriptionId'].some(key => parsedUrl.searchParams.has(key))) {

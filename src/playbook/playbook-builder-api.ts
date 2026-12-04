@@ -183,7 +183,7 @@ export class PlaybookBuilderApi {
           const teamExists = this.db.exec('SELECT id FROM teams WHERE id = ?', [teamId]);
           if (teamExists.length === 0 || teamExists[0].values.length === 0) {
             res.writeHead(404);
-            res.end(JSON.stringify({ error: 'Team not found' }));
+            res.end(JSON.stringify({ error: 'Team not found', code: 'NOT_FOUND' }));
             return;
           }
         }

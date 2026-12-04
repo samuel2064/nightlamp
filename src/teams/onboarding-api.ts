@@ -133,7 +133,7 @@ export class OnboardingApi {
 
     if (result.length === 0 || result[0].values.length === 0) {
       res.writeHead(404);
-      res.end(JSON.stringify({ error: 'Session not found' }));
+      res.end(JSON.stringify({ error: 'Session not found', code: 'NOT_FOUND' }));
       return;
     }
 
@@ -168,7 +168,7 @@ export class OnboardingApi {
 
         if (sessionResult.length === 0 || sessionResult[0].values.length === 0) {
           res.writeHead(404);
-          res.end(JSON.stringify({ error: 'Session not found' }));
+          res.end(JSON.stringify({ error: 'Session not found', code: 'NOT_FOUND' }));
           return;
         }
 
@@ -247,7 +247,7 @@ export class OnboardingApi {
 
       if (sessionResult.length === 0 || sessionResult[0].values.length === 0) {
         res.writeHead(404);
-        res.end(JSON.stringify({ error: 'Session not found' }));
+        res.end(JSON.stringify({ error: 'Session not found', code: 'NOT_FOUND' }));
         return;
       }
 

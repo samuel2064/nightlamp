@@ -171,7 +171,11 @@ describe('Team management authorization', () => {
       body: JSON.stringify({ role: 'owner' }),
     });
 
-    assert.strictEqual(res.status, 403);
+    // Fail closed: the team path scope refuses a team the caller cannot reach
+    // with the same answer it gives for an absent team (NOC-457 F2).
+    assert.strictEqual(res.status, 404);
+    const body = await res.json() as any;
+    assert.strictEqual(body.code, 'NOT_FOUND');
     assert.strictEqual(roleOf(MEMBER_USER_ID), 'member');
   });
 

@@ -247,11 +247,21 @@ describe('P0 API authorization', () => {
       assert.strictEqual(res.status, 401);
     });
 
-    it('returns 403 when a caller from another team reads team members', async () => {
-      const res = await fetchWithoutAuth(`http://127.0.0.1:${port}/api/teams/${otherTeamId}/members`, {
+    it('refuses a caller from another team with the same answer as an absent team', async () => {
+      const foreign = await fetchWithoutAuth(`http://127.0.0.1:${port}/api/teams/${otherTeamId}/members`, {
         headers: { Authorization: `Bearer ${createTestToken({ sub: TEST_CLERK_USER_ID })}` },
       });
-      assert.strictEqual(res.status, 403);
+      const absent = await fetchWithoutAuth(`http://127.0.0.1:${port}/api/teams/${uuidv4()}/members`, {
+        headers: { Authorization: `Bearer ${createTestToken({ sub: TEST_CLERK_USER_ID })}` },
+      });
+      // Fail closed: the answer must not reveal whether the team id exists
+      // (NOC-457 F2).
+      assert.strictEqual(foreign.status, 404);
+      assert.strictEqual(absent.status, 404);
+      const foreignBody = await foreign.json();
+      const absentBody = await absent.json();
+      assert.deepStrictEqual(foreignBody, absentBody);
+      assert.strictEqual(foreignBody.code, 'NOT_FOUND');
     });
 
     it('allows an authenticated caller to read data', async () => {

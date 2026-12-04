@@ -3,6 +3,7 @@ import { IncomingMessage, ServerResponse } from 'http';
 import { v4 as uuidv4 } from 'uuid';
 import crypto from 'crypto';
 import { ApiAuthError, AuthContext, TeamRole, assertTeamMembership } from '../api/auth';
+import { writeRefusal } from '../api/guards';
 
 const TEAM_ADMIN_ROLES: TeamRole[] = ['owner', 'admin'];
 
@@ -146,8 +147,7 @@ export class TeamApi {
 
   private handleCreateTeam(req: IncomingMessage, res: ServerResponse, auth?: AuthContext | null): void {
     if (!auth) {
-      res.writeHead(401);
-      res.end(JSON.stringify({ error: 'Authentication required' }));
+      writeRefusal(res, 401, { error: 'Authentication required', code: 'UNAUTHORIZED' });
       return;
     }
     let body = '';
@@ -204,7 +204,7 @@ export class TeamApi {
     );
     if (result.length === 0 || result[0].values.length === 0) {
       res.writeHead(404);
-      res.end(JSON.stringify({ error: 'Team not found' }));
+      res.end(JSON.stringify({ error: 'Team not found', code: 'NOT_FOUND' }));
       return;
     }
     const row = result[0].values[0];
@@ -301,7 +301,7 @@ export class TeamApi {
         const teamExists = this.db.exec('SELECT id FROM teams WHERE id = ?', [teamId]);
         if (teamExists.length === 0 || teamExists[0].values.length === 0) {
           res.writeHead(404);
-          res.end(JSON.stringify({ error: 'Team not found' }));
+          res.end(JSON.stringify({ error: 'Team not found', code: 'NOT_FOUND' }));
           return;
         }
         const resolvedUserId = this.resolveExistingUser(userId, email);
@@ -493,7 +493,7 @@ export class TeamApi {
         const teamExists = this.db.exec('SELECT id FROM teams WHERE id = ?', [teamId]);
         if (teamExists.length === 0 || teamExists[0].values.length === 0) {
           res.writeHead(404);
-          res.end(JSON.stringify({ error: 'Team not found' }));
+          res.end(JSON.stringify({ error: 'Team not found', code: 'NOT_FOUND' }));
           return;
         }
         const id = uuidv4();
@@ -536,8 +536,7 @@ export class TeamApi {
 
   private handleAcceptInvitation(req: IncomingMessage, token: string, res: ServerResponse, auth?: AuthContext | null): void {
     if (!auth) {
-      res.writeHead(401);
-      res.end(JSON.stringify({ error: 'Authentication required' }));
+      writeRefusal(res, 401, { error: 'Authentication required', code: 'UNAUTHORIZED' });
       return;
     }
     const result = this.db.exec(
