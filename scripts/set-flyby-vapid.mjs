@@ -10,6 +10,7 @@ import {
   RenderClient,
   generateVapidKeyPair,
   isValidVapidPair,
+  unwrapList,
   sleep,
   apiBase,
 } from './provision-flyby-staging.mjs';
@@ -116,7 +117,7 @@ export async function main() {
   let live = false;
   while (Date.now() < deadline) {
     const list = await requestWithRetry(client, 'GET', `/services/${PROD_API_SERVICE_ID}/deploys?limit=1`);
-    const latest = (Array.isArray(list) ? list : list?.deploy ?? [])[0];
+    const latest = unwrapList(list, 'deploy')[0];
     const status = latest?.status;
     if (status === 'live') {
       log(`deploy ${latest.id} is live`);
