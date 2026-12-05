@@ -229,7 +229,9 @@ async function deleteSubscriptions(external) {
   }).trim();
   log(`DB has subscription rows: ${before.split('\n').filter(Boolean).join(', ') || 'none'}`);
   const ids = SUBSCRIPTION_IDS.map((id) => `'${id.replace(/'/g, "''")}'`).join(',');
-  const delSql = `DELETE FROM "NotificationSubscription" WHERE id IN (${ids}) RETURNING id`;
+  // Also sweep any subscription whose endpoint is a QA probe (pattern-based, so
+  // new probe rows created after this list was written are caught too).
+  const delSql = `DELETE FROM "NotificationSubscription" WHERE id IN (${ids}) OR endpoint ILIKE '%qa-test%' OR endpoint ILIKE '%qa-regression%' OR endpoint ILIKE '%do-not-use%' RETURNING id`;
   const out = execFileSync('psql', ['-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', external, '-c', delSql], {
     env: { ...process.env, PGSSLMODE: 'require' },
     encoding: 'utf8',
