@@ -141,6 +141,7 @@ async function phase(name, fn) {
     return await fn();
   } catch (error) {
     log(`PHASE ${name} FAILED: ${error.message}`);
+    console.error(`::error title=cleanup phase ${name}::${error.message.replace(/\n/g, ' ')}`);
     return null;
   }
 }
@@ -229,6 +230,7 @@ const invokedDirectly =
   process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
 if (invokedDirectly) {
   main().catch((error) => {
+    console.error(`::error title=cleanup failed::${error.message.split('\n').join(' ')}`);
     console.error(`[cleanup] FAILED: ${error.message}`);
     process.exitCode = 1;
   });
