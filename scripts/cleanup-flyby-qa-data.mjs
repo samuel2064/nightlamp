@@ -9,7 +9,6 @@
 // Credentials (RENDER_API_KEY, ADMIN_API_KEY, DB connection string) are read
 // from the Render API at runtime and are NEVER logged. Only row ids, counts,
 // and HTTP statuses are printed.
-import pg from 'pg';
 import {
   RenderClient,
   unwrapList,
@@ -207,16 +206,20 @@ async function resolveExternalConn(client, databaseUrl) {
 }
 
 async function deleteSubscriptions(external) {
-  const db = new pg.Client({ connectionString: external, ssl: { rejectUnauthorized: false } });
-  await db.connect();
-  try {
-    const before = await db.query('SELECT id FROM "NotificationSubscription" ORDER BY id');
-    log(`DB has ${before.rowCount} subscription rows: ${before.rows.map((r) => r.id).join(', ') || 'none'}`);
-    const res = await db.query('DELETE FROM "NotificationSubscription" WHERE id = ANY($1) RETURNING id', [SUBSCRIPTION_IDS]);
-    log(`subscriptions: ${res.rowCount} deleted (${res.rows.map((r) => r.id).join(', ') || 'none matched'})`);
-  } finally {
-    await db.end();
-  }
+  const { execFileSync } = await import('node:child_process');
+  const listSql = 'SELECT id FROM "NotificationSubscription" ORDER BY id';
+  const before = execFileSync('psql', ['-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', external, '-c', listSql], {
+    env: { ...process.env, PGSSLMODE: 'require' },
+    encoding: 'utf8',
+  }).trim();
+  log(`DB has subscription rows: ${before.split('\n').filter(Boolean).join(', ') || 'none'}`);
+  const ids = SUBSCRIPTION_IDS.map((id) => `'${id.replace(/'/g, "''")}'`).join(',');
+  const delSql = `DELETE FROM "NotificationSubscription" WHERE id IN (${ids}) RETURNING id`;
+  const out = execFileSync('psql', ['-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', external, '-c', delSql], {
+    env: { ...process.env, PGSSLMODE: 'require' },
+    encoding: 'utf8',
+  }).trim();
+  log(`subscriptions deleted: ${out.split('\n').filter(Boolean).join(', ') || 'none matched'}`);
 }
 
 async function main() {

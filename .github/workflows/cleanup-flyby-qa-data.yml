@@ -42,7 +42,9 @@ jobs:
           echo "preflight ok"
 
       - name: Install dependencies
-        run: npm ci --omit=dev
+        run: |
+          npm ci --omit=dev
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
 
       - name: Delete test reports (admin API)
         run: CLEANUP_CMD=reports node scripts/cleanup-flyby-qa-data.mjs
