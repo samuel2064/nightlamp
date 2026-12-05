@@ -47,6 +47,14 @@ const REPORT_IDS = [
   'rpt_1795032934259_59342a62',
   'rpt_1795032904091_aa4ff948',
   'rpt_1794831351504',
+  // post-sweep SEA rows flagged by Founding Engineer on TIR-1759 (2026-12-05 03:39Z) + live re-check
+  'rpt_1796441269170_f27dd189',
+  'rpt_1796438057409_fa26d8c8',
+  'rpt_1796420725173_bace4ec0',
+  'rpt_1796420469229_f83cc83f',
+  'rpt_1796420460942_99c44aea',
+  'rpt_1795100658573_b015aa2e',
+  'rpt_1793911685646',
 ];
 const SUBSCRIPTION_IDS = [
   'sub-001',
