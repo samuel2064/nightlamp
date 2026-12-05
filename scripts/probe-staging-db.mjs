@@ -117,6 +117,8 @@ async function main() {
     ['text-error', `${base}&text=*error*&direction=backward`],
     ['text-prisma', `${base}&text=*prisma*&direction=backward`],
     ['path-airports', `${base}&path=/api/airports*&direction=backward`],
+    ['text-code', `${base}&text=*code:*&direction=backward`],
+    ['text-table', `${base}&text=*table*&direction=backward`],
   ];
   for (const [label, url] of queries) {
     const logs = await requestWithRetry(client, 'GET', url, undefined, { sensitive: true });
