@@ -556,6 +556,11 @@ async function ensureService(client, config, log, dryRun, spec) {
           plan = recreated.plan;
         } else {
           log(`keeping ${spec.name} on the free plan until the workspace can create paid plans`);
+          // TIR-765: still patch the service on the free plan so config changes
+          // (e.g. the start command that runs migrations on free plans) land.
+          const patchedFree = await patchService(client, log, { ...spec, plan: 'free', fallbacks: ['free'] }, service);
+          service = patchedFree.result?.service ?? patchedFree.result ?? service;
+          plan = 'free';
         }
       } else {
         const patched = await patchService(client, log, spec, service);
