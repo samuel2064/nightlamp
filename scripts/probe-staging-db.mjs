@@ -76,9 +76,14 @@ async function main() {
       break;
     }
   }
-  if (!working) throw new Error('psql could not connect to the staging postgres with any sslmode');
-  probeUrl = working;
+  if (working) {
+    probeUrl = working;
+  } else {
+    log('psql could not connect externally; skipping DB queries, continuing to log fetch');
+    probeUrl = null;
+  }
 
+  if (probeUrl) {
   const queries = [
     ['tables', "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public'"],
     ['airports', 'SELECT count(*)::int AS n FROM airports'],
@@ -102,6 +107,7 @@ async function main() {
     "SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema='public' AND table_name='airports'",
   );
   log(`airports columns: ${(cols.stdout || '').trim().split('\n').filter(Boolean).pop() ?? 'query failed'}`);
+  }
 
   const start = new Date(Date.now() - 45 * 60 * 1000).toISOString();
   const logs = await requestWithRetry(
