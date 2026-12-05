@@ -114,7 +114,7 @@ async function main() {
   const logs = await requestWithRetry(
     client,
     'GET',
-    `/logs?ownerId=${OWNER_ID}&resource=${STAGING_API_SERVICE_ID}&type=app&startTime=${encodeURIComponent(start)}&endTime=${encodeURIComponent(new Date().toISOString())}&limit=100`,
+    `/logs?ownerId=${OWNER_ID}&resource=${STAGING_API_SERVICE_ID}&startTime=${encodeURIComponent(start)}&endTime=${encodeURIComponent(new Date().toISOString())}&limit=100`,
     undefined,
     { sensitive: true },
   );
@@ -124,7 +124,7 @@ async function main() {
   for (const entry of entries) {
     const line = String(entry?.message ?? entry?.line ?? JSON.stringify(entry));
     if (/postgres(ql)?:\/\//i.test(line)) continue;
-    if (/\b(error|Error|ERROR|P[0-9]{4}|does not exist|failed)\b/.test(line)) {
+    if (/\b(error|ERROR|P[0-9]{4}|does not exist|failed|airports|Prisma)\b/i.test(line) || /"status":500/.test(line)) {
       log(`log: ${line.slice(0, 300)}`);
       printed += 1;
     }
