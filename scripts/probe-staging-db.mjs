@@ -119,6 +119,10 @@ async function main() {
     ['path-airports', `${base}&path=/api/airports*&direction=backward`],
     ['text-code', `${base}&text=*code:*&direction=backward`],
     ['text-table', `${base}&text=*table*&direction=backward`],
+    ['text-migrate', `${base}&text=*migration*&direction=backward`],
+    ['text-applied', `${base}&text=*applied*&direction=backward`],
+    ['text-seed', `${base}&text=*seed*&direction=backward`],
+    ['text-predeploy', `${base}&text=*preDeploy*&direction=backward`],
   ];
   for (const [label, url] of queries) {
     const logs = await requestWithRetry(client, 'GET', url, undefined, { sensitive: true });
