@@ -113,7 +113,7 @@ async function main() {
   const logs = await requestWithRetry(
     client,
     'GET',
-    `/logs?resource=${STAGING_API_SERVICE_ID}&startTime=${encodeURIComponent(start)}&limit=200`,
+    `/logs?resource=${STAGING_API_SERVICE_ID}&startTime=${encodeURIComponent(start)}&endTime=${encodeURIComponent(new Date().toISOString())}&limit=200`,
     undefined,
     { sensitive: true },
   );
