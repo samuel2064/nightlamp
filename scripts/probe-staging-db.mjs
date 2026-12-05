@@ -42,11 +42,12 @@ async function main() {
   if (!apiKey) throw new Error('RENDER_API_KEY is required');
   const client = new RenderClient(apiKey);
 
-  const svc = await requestWithRetry(client, 'GET', `/services/${STAGING_API_SERVICE_ID}`, undefined, { sensitive: true });
-  const details = svc?.service?.serviceDetails?.envSpecificDetails ?? {};
+  const svcRaw = await requestWithRetry(client, 'GET', `/services/${STAGING_API_SERVICE_ID}`, undefined, { sensitive: true });
+  const svc = svcRaw?.service ?? svcRaw;
+  const details = svc?.serviceDetails?.envSpecificDetails ?? svc?.envSpecificDetails ?? {};
   log(`service startCommand: ${details.startCommand ?? 'n/a'}`);
   log(`service preDeployCommand: ${details.preDeployCommand ?? 'n/a'}`);
-  log(`service plan: ${svc?.service?.serviceDetails?.plan ?? 'n/a'} status: ${svc?.service?.status ?? 'n/a'}`);
+  log(`service plan: ${svc?.serviceDetails?.plan ?? 'n/a'} status: ${svc?.status ?? 'n/a'}`);
 
   const envList = await requestWithRetry(
     client,
@@ -129,6 +130,10 @@ async function main() {
     ['text-applied', `${base}&text=*applied*&direction=backward`],
     ['text-seed', `${base}&text=*seed*&direction=backward`],
     ['text-predeploy', `${base}&text=*preDeploy*&direction=backward`],
+    ['text-start', `${base}&text=*start command*&direction=backward`],
+    ['text-serverjs', `${base}&text=*server.js*&direction=backward`],
+    ['text-listening', `${base}&text=*istening*&direction=backward`],
+    ['text-env', `${base}&text=*DATABASE_URL*&direction=backward`],
   ];
   for (const [label, url] of queries) {
     const logs = await requestWithRetry(client, 'GET', url, undefined, { sensitive: true });
