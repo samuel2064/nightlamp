@@ -130,6 +130,13 @@ async function main() {
     }
   }
   log(`printed ${printed} error-ish log lines`);
+  if (printed === 0) {
+    for (const entry of entries.slice(0, 40)) {
+      const line = String(entry?.message ?? JSON.stringify(entry));
+      if (/postgres(ql)?:\/\//i.test(line)) continue;
+      log('raw: ' + line.slice(0, 240));
+    }
+  }
 }
 
 main().catch((error) => {
