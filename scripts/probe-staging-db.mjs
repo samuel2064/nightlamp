@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// TIR-765: read-only probe of the Flyby STAGING database (never production data).
+//
+// Reads the staging API service env vars and the staging Postgres external
+// connection info via the Render API at runtime. Credentials and connection
+// strings are NEVER logged; only table/row counts and HTTP statuses are printed.
+import { RenderClient, unwrapList, runPsql, sleep } from './provision-flyby-staging.mjs';
+
+const STAGING_API_SERVICE_ID = process.env.STAGING_API_SERVICE_ID || 'srv-dc29tphksfps73dh9lc0';
+const STAGING_POSTGRES_ID = process.env.STAGING_POSTGRES_ID || 'dpg-dc9pcrbm8hqs73992tm0-a';
+const MAX_RETRIES = 3;
+const RETRY_BASE_MS = 2000;
+
+function log(message) {
+  console.log(`[probe] ${message}`);
+}
+
+async function requestWithRetry(client, method, path, body, options) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt += 1) {
+    try {
+      return await client.request(method, path, body, options);
+    } catch (error) {
+      lastError = error;
+      if (error.status === 503 || error.status === 429) {
+        const waitMs = RETRY_BASE_MS * 2 ** (attempt - 1);
+        log(`Render ${error.status} on ${method} ${path} (attempt ${attempt}/${MAX_RETRIES}) - retrying`);
+        if (attempt < MAX_RETRIES) {
+          await sleep(waitMs);
+          continue;
+        }
+      }
+      throw lastError;
+    }
+  }
+  throw lastError;
+}
+
+async function main() {
+  const apiKey = process.env.RENDER_API_KEY;
+  if (!apiKey) throw new Error('RENDER_API_KEY is required');
+  const client = new RenderClient(apiKey);
+
+  const envList = await requestWithRetry(
+    client,
+    'GET',
+    `/services/${STAGING_API_SERVICE_ID}/env-vars?limit=100`,
+    undefined,
+    { sensitive: true },
+  );
+  const envMap = new Map(
+    unwrapList(envList, 'envVar')
+      .filter((item) => typeof item.key === 'string')
+      .map((item) => [item.key, item.value]),
+  );
+  const databaseUrl = String(envMap.get('DATABASE_URL') || '').trim();
+  log(`staging DATABASE_URL ${databaseUrl ? 'present' : 'MISSING'} (value not logged)`);
+  if (!databaseUrl) throw new Error('staging DATABASE_URL is not set');
+
+  const info = await requestWithRetry(client, 'GET', `/postgres/${STAGING_POSTGRES_ID}/connection-info`, undefined, {
+    sensitive: true,
+  });
+  const external = String(info?.externalConnectionString || '').trim();
+  log(`staging postgres external connection ${external ? 'present' : 'MISSING'} (value not logged)`);
+  const probeUrl = external || databaseUrl;
+
+  const queries = [
+    ['tables', "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public'"],
+    ['airports', 'SELECT count(*)::int AS n FROM airports'],
+    ['checkpoints', 'SELECT count(*)::int AS n FROM checkpoints'],
+    ['wait_times', 'SELECT count(*)::int AS n FROM wait_times'],
+    ['prisma_migrations', "SELECT count(*)::int AS n FROM _prisma_migrations"],
+    ['failed_migrations', "SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NULL OR success = false"],
+  ];
+  for (const [label, sql] of queries) {
+    const result = runPsql(probeUrl, sql);
+    if (result.error) throw new Error(`psql unavailable: ${result.error}`);
+    if (result.status !== 0) {
+      log(`${label}: QUERY FAILED: ${(result.stderr || '').trim().split('\n')[0]}`);
+    } else {
+      log(`${label}: ${(result.stdout || '').trim().split('\n').filter(Boolean).pop()}`);
+    }
+  }
+
+  const cols = runPsql(
+    probeUrl,
+    "SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema='public' AND table_name='airports'",
+  );
+  log(`airports columns: ${(cols.stdout || '').trim().split('\n').filter(Boolean).pop() ?? 'query failed'}`);
+}
+
+main().catch((error) => {
+  console.error(`[probe] failed: ${error.message}`);
+  process.exitCode = 1;
+});
