@@ -146,12 +146,7 @@ async function phase(name, fn) {
   }
 }
 
-async function main() {
-  const apiKey = process.env.RENDER_API_KEY;
-  if (!apiKey) throw new Error('RENDER_API_KEY is required');
-  const client = new RenderClient(apiKey);
-  log(`api base: ${apiBase()}`);
-
+async function readServiceEnv(client) {
   const envList = await requestWithRetry(client, 'GET', `/services/${PROD_API_SERVICE_ID}/env-vars?limit=100`, undefined, { sensitive: true });
   const items = unwrapList(envList, 'envVar');
   const map = new Map(items.map((item) => [item.key, item.value]));
@@ -160,70 +155,107 @@ async function main() {
   log(`env read ok: ${items.length} vars; ADMIN_API_KEY ${adminKey ? 'present' : 'MISSING'}; DATABASE_URL ${databaseUrl ? 'present' : 'MISSING'}`);
   if (!adminKey) throw new Error('ADMIN_API_KEY is not set on the prod flyby-api service');
   if (!databaseUrl) throw new Error('DATABASE_URL is not set on the prod flyby-api service');
-
   const dbName = (() => {
     try { return new URL(databaseUrl).pathname.replace(/^\//, ''); } catch { return ''; }
   })();
+  return { adminKey, dbName };
+}
 
-  let deletedReports = 0;
-  let absentReports = 0;
-  let skippedReports = 0;
-  await phase('reports', async () => {
-    for (const id of REPORT_IDS) {
-      const result = await deleteReport(adminKey, id);
-      if (result === 'deleted') deletedReports += 1;
-      else if (result === 'absent') absentReports += 1;
-      else skippedReports += 1;
-    }
-  });
-  log(`reports: ${deletedReports} deleted, ${absentReports} already absent, ${skippedReports} skipped`);
+async function resolveExternalConn(client, dbName) {
+  const service = await requestWithRetry(client, 'GET', `/services/${PROD_API_SERVICE_ID}`, undefined, { sensitive: true });
+  const ownerId = service?.service?.ownerId ?? service?.ownerId;
+  log(`service ownerId: ${ownerId ?? 'unknown'}`);
+  const postgresList = await requestWithRetry(
+    client,
+    'GET',
+    `/postgres?${ownerId ? `ownerId=${ownerId}&` : ''}limit=100`,
+    undefined,
+    { sensitive: true },
+  );
+  const postgres = unwrapList(postgresList, 'postgres');
+  log(`postgres instances visible: ${postgres.map((p) => `${p.id}/${p.name}`).join(', ') || 'none'}`);
+  const target = postgres.find((p) => p.databaseName === dbName || (p.name || '').toLowerCase().includes('flyby'))
+    || postgres[0];
+  if (!target) throw new Error('no Render Postgres found for cleanup');
+  log(`using postgres instance ${target.id} (name ${target.name})`);
+  const connInfo = await requestWithRetry(client, 'GET', `/postgres/${target.id}/connection-info`, undefined, { sensitive: true });
+  const external = connInfo?.externalConnectionString;
+  if (!external) throw new Error('no externalConnectionString available');
+  log('got external connection string (value not logged)');
+  return external;
+}
 
-  await phase('subscriptions', async () => {
-    const service = await requestWithRetry(client, 'GET', `/services/${PROD_API_SERVICE_ID}`, undefined, { sensitive: true });
-    const ownerId = service?.service?.ownerId ?? service?.ownerId;
-    log(`service ownerId: ${ownerId ?? 'unknown'}`);
-    const postgresList = await requestWithRetry(
-      client,
-      'GET',
-      `/postgres?${ownerId ? `ownerId=${ownerId}&` : ''}limit=100`,
-      undefined,
-      { sensitive: true },
-    );
-    const postgres = unwrapList(postgresList, 'postgres');
-    log(`postgres instances visible: ${postgres.map((p) => `${p.id}/${p.name}`).join(', ') || 'none'}`);
-    const target = postgres.find((p) => p.databaseName === dbName || (p.name || '').toLowerCase().includes('flyby'))
-      || postgres[0];
-    if (!target) throw new Error('no Render Postgres found for cleanup');
-    log(`using postgres instance ${target.id} (name ${target.name})`);
-    const connInfo = await requestWithRetry(client, 'GET', `/postgres/${target.id}/connection-info`, undefined, { sensitive: true });
-    const external = connInfo?.externalConnectionString;
-    if (!external) throw new Error('no externalConnectionString available');
-    log('got external connection string (value not logged)');
+async function deleteSubscriptions(external) {
+  const db = new pg.Client({ connectionString: external, ssl: { rejectUnauthorized: false } });
+  await db.connect();
+  try {
+    const res = await db.query('DELETE FROM "NotificationSubscription" WHERE id = ANY($1) RETURNING id', [SUBSCRIPTION_IDS]);
+    log(`subscriptions: ${res.rowCount} deleted (${res.rows.map((r) => r.id).join(', ') || 'none matched'})`);
+  } finally {
+    await db.end();
+  }
+}
 
-    const db = new pg.Client({ connectionString: external, ssl: { rejectUnauthorized: false } });
-    await db.connect();
-    try {
-      const res = await db.query('DELETE FROM "NotificationSubscription" WHERE id = ANY($1) RETURNING id', [SUBSCRIPTION_IDS]);
-      log(`subscriptions: ${res.rowCount} deleted (${res.rows.map((r) => r.id).join(', ') || 'none matched'})`);
-    } finally {
-      await db.end();
-    }
-  });
+async function main() {
+  const cmd = process.env.CLEANUP_CMD || 'all';
+  const apiKey = process.env.RENDER_API_KEY;
+  if (!apiKey) throw new Error('RENDER_API_KEY is required');
+  const client = new RenderClient(apiKey);
+  log(`api base: ${apiBase()}; cmd=${cmd}`);
 
-  await phase('verify', async () => {
-    const subs = await fetchWithRetry(`${PROD_API_URL}/api/subscriptions`, { headers: { Accept: 'application/json' } });
-    const remaining = (subs.payload?.subscriptions ?? []).map((s) => s.id);
-    log(`verify /api/subscriptions now lists: ${remaining.join(', ') || '(none)'}`);
-    const leftoverSubs = SUBSCRIPTION_IDS.filter((id) => remaining.includes(id));
-    if (leftoverSubs.length > 0) log(`WARN subscriptions still present: ${leftoverSubs.join(', ')}`);
+  const { adminKey, dbName } = await readServiceEnv(client);
 
-    const sea = await fetchWithRetry(`${PROD_API_URL}/api/wait-times?airport=SEA`, { headers: { Accept: 'application/json' } });
-    const seaIds = (Array.isArray(sea.payload) ? sea.payload : []).map((r) => r.id);
-    const leftoverReports = REPORT_IDS.filter((id) => seaIds.includes(id));
-    log(`verify SEA wait-times: ${seaIds.length} rows remain; listed test rows remaining: ${leftoverReports.length === 0 ? 'none' : leftoverReports.join(', ')}`);
-  });
+  if (cmd === 'reports' || cmd === 'all') {
+    let deletedReports = 0;
+    let absentReports = 0;
+    let skippedReports = 0;
+    await phase('reports', async () => {
+      for (const id of REPORT_IDS) {
+        const result = await deleteReport(adminKey, id);
+        if (result === 'deleted') deletedReports += 1;
+        else if (result === 'absent') absentReports += 1;
+        else skippedReports += 1;
+      }
+    });
+    log(`reports: ${deletedReports} deleted, ${absentReports} already absent, ${skippedReports} skipped`);
+  }
 
-  log(`DONE: reports deleted=${deletedReports} absent=${absentReports} skipped=${skippedReports}`);
+  if (cmd === 'resolve' || cmd === 'all') {
+    await phase('resolve', async () => {
+      const external = await resolveExternalConn(client, dbName);
+      const envFile = process.env.GITHUB_ENV;
+      if (envFile) {
+        const fs = await import('node:fs');
+        fs.appendFileSync(envFile, `PG_CONN<<EOF\n${external}\nEOF\n`);
+        log('wrote PG_CONN to GITHUB_ENV (masked in logs)');
+      }
+    });
+  }
+
+  if (cmd === 'subs' || cmd === 'all') {
+    await phase('subscriptions', async () => {
+      const external = process.env.PG_CONN;
+      if (!external) throw new Error('PG_CONN not set (run resolve first)');
+      await deleteSubscriptions(external);
+    });
+  }
+
+  if (cmd === 'verify' || cmd === 'all') {
+    await phase('verify', async () => {
+      const subs = await fetchWithRetry(`${PROD_API_URL}/api/subscriptions`, { headers: { Accept: 'application/json' } });
+      const remaining = (subs.payload?.subscriptions ?? []).map((s) => s.id);
+      log(`verify /api/subscriptions now lists: ${remaining.join(', ') || '(none)'}`);
+      const leftoverSubs = SUBSCRIPTION_IDS.filter((id) => remaining.includes(id));
+      if (leftoverSubs.length > 0) log(`WARN subscriptions still present: ${leftoverSubs.join(', ')}`);
+
+      const sea = await fetchWithRetry(`${PROD_API_URL}/api/wait-times?airport=SEA`, { headers: { Accept: 'application/json' } });
+      const seaIds = (Array.isArray(sea.payload) ? sea.payload : []).map((r) => r.id);
+      const leftoverReports = REPORT_IDS.filter((id) => seaIds.includes(id));
+      log(`verify SEA wait-times: ${seaIds.length} rows remain; listed test rows remaining: ${leftoverReports.length === 0 ? 'none' : leftoverReports.join(', ')}`);
+    });
+  }
+
+  log(`DONE cmd=${cmd}`);
 }
 
 const invokedDirectly =
