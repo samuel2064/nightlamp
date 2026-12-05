@@ -53,6 +53,9 @@ const SUBSCRIPTION_IDS = [
   'sub_1_1796413338474',
   'sub_2_1796413365503',
   'sub_2_1796417395569',
+  // QA regression probes created after TIR-1759 was filed (same qa-test pattern)
+  'sub_1_1796434121720',
+  'sub_1_1796438750201',
 ];
 
 function log(message) {
