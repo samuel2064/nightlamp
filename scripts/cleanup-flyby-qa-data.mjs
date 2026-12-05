@@ -176,6 +176,7 @@ async function resolveExternalConn(client, databaseUrl) {
   log(`postgres instances visible: ${postgres.map((p) => `${p.id}/${p.name}`).join(', ') || 'none'}`);
   let target = null;
   let connInfo = null;
+  let hostMatched = false;
   for (const candidate of postgres) {
     let info = null;
     try {
@@ -190,6 +191,7 @@ async function resolveExternalConn(client, databaseUrl) {
     if (internalHost && host === internalHost) {
       target = candidate;
       connInfo = info;
+      hostMatched = true;
       break;
     }
   }
@@ -201,6 +203,7 @@ async function resolveExternalConn(client, databaseUrl) {
   }
   if (!target || !connInfo?.externalConnectionString) throw new Error('could not resolve the prod Postgres for cleanup');
   log(`using postgres instance ${target.id} (name ${target.name})`);
+  console.error(`::notice title=resolve::chose postgres id=${target.id} name=${target.name} db=${target.databaseName} hostMatched=${hostMatched} internalHost=${internalHost || 'unknown'}`);
   log('got external connection string (value not logged)');
   return connInfo.externalConnectionString;
 }
