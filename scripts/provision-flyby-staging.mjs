@@ -18,6 +18,15 @@ export const API_BUILD_COMMAND =
 export const API_PRE_DEPLOY_COMMAND =
   'npx prisma migrate deploy --schema prisma/deploy/schema.postgres.prisma && npx tsx prisma/seed.ts';
 
+// TIR-765: Render does not run preDeployCommand on free instance types
+// ("Predeploy command not run. Commands can only run on paid instance types"),
+// which left the staging DB without tables (Prisma P2021). The start command
+// runs on every plan, so migrations (idempotent) and the seed (destructive
+// upsert - acceptable for staging, gives a fresh known state per cold start)
+// run at boot on free plans too.
+export const API_START_COMMAND =
+  'npx prisma migrate deploy --schema prisma/deploy/schema.postgres.prisma && npx tsx prisma/seed.ts && node dist/server.js';
+
 export const WEB_BUILD_COMMAND =
   'if [ -f packages/web/package.json ]; then cd packages/web; fi && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --include=dev && npm run build';
 
@@ -210,7 +219,7 @@ export function buildApiServicePayload(config, plan = config.apiPlan) {
       preDeployCommand: API_PRE_DEPLOY_COMMAND,
       envSpecificDetails: {
         buildCommand: API_BUILD_COMMAND,
-        startCommand: 'node dist/server.js',
+        startCommand: API_START_COMMAND,
       },
     },
   };
@@ -229,7 +238,7 @@ export function buildApiServicePatch(config, plan = config.apiPlan) {
       preDeployCommand: API_PRE_DEPLOY_COMMAND,
       envSpecificDetails: {
         buildCommand: API_BUILD_COMMAND,
-        startCommand: 'node dist/server.js',
+        startCommand: API_START_COMMAND,
       },
     },
   };

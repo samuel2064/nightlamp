@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   API_BUILD_COMMAND,
   API_PRE_DEPLOY_COMMAND,
+  API_START_COMMAND,
   WEB_BUILD_COMMAND,
   buildApiEnvVars,
   buildApiServicePayload,
@@ -124,7 +125,7 @@ test('buildApiServicePayload mirrors the candidate blueprint shape', () => {
   assert.equal(payload.serviceDetails.healthCheckPath, '/api/health');
   assert.equal(payload.serviceDetails.preDeployCommand, API_PRE_DEPLOY_COMMAND);
   assert.equal(payload.serviceDetails.envSpecificDetails.buildCommand, API_BUILD_COMMAND);
-  assert.equal(payload.serviceDetails.envSpecificDetails.startCommand, 'node dist/server.js');
+  assert.equal(payload.serviceDetails.envSpecificDetails.startCommand, API_START_COMMAND);
   assert.match(API_PRE_DEPLOY_COMMAND, /prisma migrate deploy/);
   assert.match(API_PRE_DEPLOY_COMMAND, /tsx prisma\/seed\.ts/);
   assert.match(API_BUILD_COMMAND, /prisma generate --schema prisma\/deploy\/schema\.postgres\.prisma/);
@@ -139,7 +140,7 @@ test('buildApiServicePatch keeps the service configuration in sync', () => {
   assert.equal(patch.branch, 'monorepo-candidate');
   assert.equal(patch.rootDir, 'packages/api');
   assert.equal(patch.serviceDetails.plan, '0.5c-512mb');
-  assert.equal(patch.serviceDetails.envSpecificDetails.startCommand, 'node dist/server.js');
+  assert.equal(patch.serviceDetails.envSpecificDetails.startCommand, API_START_COMMAND);
   assert.equal(patch.serviceDetails.region, undefined);
 });
 
