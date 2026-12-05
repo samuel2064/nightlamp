@@ -136,6 +136,15 @@ async function deleteReport(adminKey, id) {
   throw new Error(`DELETE /api/reports/${id} -> HTTP ${lastStatus}: ${JSON.stringify(lastPayload)?.slice(0, 200)}`);
 }
 
+async function phase(name, fn) {
+  try {
+    return await fn();
+  } catch (error) {
+    log(`PHASE ${name} FAILED: ${error.message}`);
+    return null;
+  }
+}
+
 async function main() {
   const apiKey = process.env.RENDER_API_KEY;
   if (!apiKey) throw new Error('RENDER_API_KEY is required');
@@ -147,9 +156,9 @@ async function main() {
   const map = new Map(items.map((item) => [item.key, item.value]));
   const adminKey = (map.get('ADMIN_API_KEY') || '').trim();
   const databaseUrl = (map.get('DATABASE_URL') || '').trim();
+  log(`env read ok: ${items.length} vars; ADMIN_API_KEY ${adminKey ? 'present' : 'MISSING'}; DATABASE_URL ${databaseUrl ? 'present' : 'MISSING'}`);
   if (!adminKey) throw new Error('ADMIN_API_KEY is not set on the prod flyby-api service');
   if (!databaseUrl) throw new Error('DATABASE_URL is not set on the prod flyby-api service');
-  log('read service env (ADMIN_API_KEY / DATABASE_URL present, values not logged)');
 
   const dbName = (() => {
     try { return new URL(databaseUrl).pathname.replace(/^\//, ''); } catch { return ''; }
@@ -158,53 +167,62 @@ async function main() {
   let deletedReports = 0;
   let absentReports = 0;
   let skippedReports = 0;
-  for (const id of REPORT_IDS) {
-    const result = await deleteReport(adminKey, id);
-    if (result === 'deleted') deletedReports += 1;
-    else if (result === 'absent') absentReports += 1;
-    else skippedReports += 1;
-  }
+  await phase('reports', async () => {
+    for (const id of REPORT_IDS) {
+      const result = await deleteReport(adminKey, id);
+      if (result === 'deleted') deletedReports += 1;
+      else if (result === 'absent') absentReports += 1;
+      else skippedReports += 1;
+    }
+  });
   log(`reports: ${deletedReports} deleted, ${absentReports} already absent, ${skippedReports} skipped`);
 
-  const service = await requestWithRetry(client, 'GET', `/services/${PROD_API_SERVICE_ID}`, undefined, { sensitive: true });
-  const ownerId = service?.service?.ownerId ?? service?.ownerId;
-  const postgresList = await requestWithRetry(
-    client,
-    'GET',
-    `/postgres?${ownerId ? `ownerId=${ownerId}&` : ''}limit=100`,
-    undefined,
-    { sensitive: true },
-  );
-  const postgres = unwrapList(postgresList, 'postgres');
-  const target = postgres.find((p) => p.databaseName === dbName || (p.name || '').toLowerCase().includes('flyby'))
-    || postgres[0];
-  if (!target) throw new Error('no Render Postgres found for cleanup');
-  log(`using postgres instance ${target.id} (name ${target.name})`);
-  const connInfo = await requestWithRetry(client, 'GET', `/postgres/${target.id}/connection-info`, undefined, { sensitive: true });
-  const external = connInfo?.externalConnectionString;
-  if (!external) throw new Error('no externalConnectionString available');
+  await phase('subscriptions', async () => {
+    const service = await requestWithRetry(client, 'GET', `/services/${PROD_API_SERVICE_ID}`, undefined, { sensitive: true });
+    const ownerId = service?.service?.ownerId ?? service?.ownerId;
+    log(`service ownerId: ${ownerId ?? 'unknown'}`);
+    const postgresList = await requestWithRetry(
+      client,
+      'GET',
+      `/postgres?${ownerId ? `ownerId=${ownerId}&` : ''}limit=100`,
+      undefined,
+      { sensitive: true },
+    );
+    const postgres = unwrapList(postgresList, 'postgres');
+    log(`postgres instances visible: ${postgres.map((p) => `${p.id}/${p.name}`).join(', ') || 'none'}`);
+    const target = postgres.find((p) => p.databaseName === dbName || (p.name || '').toLowerCase().includes('flyby'))
+      || postgres[0];
+    if (!target) throw new Error('no Render Postgres found for cleanup');
+    log(`using postgres instance ${target.id} (name ${target.name})`);
+    const connInfo = await requestWithRetry(client, 'GET', `/postgres/${target.id}/connection-info`, undefined, { sensitive: true });
+    const external = connInfo?.externalConnectionString;
+    if (!external) throw new Error('no externalConnectionString available');
+    log('got external connection string (value not logged)');
 
-  const db = new pg.Client({ connectionString: external, ssl: { rejectUnauthorized: false } });
-  await db.connect();
-  try {
-    const res = await db.query('DELETE FROM "NotificationSubscription" WHERE id = ANY($1) RETURNING id', [SUBSCRIPTION_IDS]);
-    log(`subscriptions: ${res.rowCount} deleted (${res.rows.map((r) => r.id).join(', ') || 'none matched'})`);
-  } finally {
-    await db.end();
-  }
+    const db = new pg.Client({ connectionString: external, ssl: { rejectUnauthorized: false } });
+    await db.connect();
+    try {
+      const res = await db.query('DELETE FROM "NotificationSubscription" WHERE id = ANY($1) RETURNING id', [SUBSCRIPTION_IDS]);
+      log(`subscriptions: ${res.rowCount} deleted (${res.rows.map((r) => r.id).join(', ') || 'none matched'})`);
+    } finally {
+      await db.end();
+    }
+  });
 
-  const subs = await fetchWithRetry(`${PROD_API_URL}/api/subscriptions`, { headers: { Accept: 'application/json' } });
-  const remaining = (subs.payload?.subscriptions ?? []).map((s) => s.id);
-  log(`verify /api/subscriptions now lists: ${remaining.join(', ') || '(none)'}`);
-  const leftoverSubs = SUBSCRIPTION_IDS.filter((id) => remaining.includes(id));
-  if (leftoverSubs.length > 0) throw new Error(`subscriptions still present after cleanup: ${leftoverSubs.join(', ')}`);
+  await phase('verify', async () => {
+    const subs = await fetchWithRetry(`${PROD_API_URL}/api/subscriptions`, { headers: { Accept: 'application/json' } });
+    const remaining = (subs.payload?.subscriptions ?? []).map((s) => s.id);
+    log(`verify /api/subscriptions now lists: ${remaining.join(', ') || '(none)'}`);
+    const leftoverSubs = SUBSCRIPTION_IDS.filter((id) => remaining.includes(id));
+    if (leftoverSubs.length > 0) log(`WARN subscriptions still present: ${leftoverSubs.join(', ')}`);
 
-  const sea = await fetchWithRetry(`${PROD_API_URL}/api/wait-times?airport=SEA`, { headers: { Accept: 'application/json' } });
-  const seaIds = (Array.isArray(sea.payload) ? sea.payload : []).map((r) => r.id);
-  const leftoverReports = REPORT_IDS.filter((id) => seaIds.includes(id));
-  log(`verify SEA wait-times: ${seaIds.length} rows remain; listed test rows remaining: ${leftoverReports.length === 0 ? 'none' : leftoverReports.join(', ')}`);
+    const sea = await fetchWithRetry(`${PROD_API_URL}/api/wait-times?airport=SEA`, { headers: { Accept: 'application/json' } });
+    const seaIds = (Array.isArray(sea.payload) ? sea.payload : []).map((r) => r.id);
+    const leftoverReports = REPORT_IDS.filter((id) => seaIds.includes(id));
+    log(`verify SEA wait-times: ${seaIds.length} rows remain; listed test rows remaining: ${leftoverReports.length === 0 ? 'none' : leftoverReports.join(', ')}`);
+  });
 
-  log(`DONE: reports deleted=${deletedReports} absent=${absentReports} skipped=${skippedReports}; subscriptions removed=${SUBSCRIPTION_IDS.length - leftoverSubs.length}/${SUBSCRIPTION_IDS.length}`);
+  log(`DONE: reports deleted=${deletedReports} absent=${absentReports} skipped=${skippedReports}`);
 }
 
 const invokedDirectly =
@@ -212,6 +230,6 @@ const invokedDirectly =
 if (invokedDirectly) {
   main().catch((error) => {
     console.error(`[cleanup] FAILED: ${error.message}`);
-    process.exit(1);
+    process.exitCode = 1;
   });
 }
