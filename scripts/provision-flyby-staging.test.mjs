@@ -12,7 +12,11 @@ import {
   buildWebEnvVars,
   buildWebServicePayload,
   buildWebServicePatch,
+  buildPsqlArgs,
+  deriveStagingDatabaseUrl,
   findByName,
+  quoteSqlIdent,
+  quoteSqlLiteral,
   generateVapidKeyPair,
   isValidVapidPair,
   mergeOrigins,
@@ -275,4 +279,54 @@ test('withPlanFallback drops to the free plan when a card is required', async ()
   );
   assert.deepEqual(tried, ['0.5c-512mb', 'free']);
   assert.equal(result.plan, 'free');
+});
+
+test('deriveStagingDatabaseUrl swaps the database and forces sslmode', () => {
+  const derived = deriveStagingDatabaseUrl(
+    'postgresql://user:secret@ep-cool-123.us-east-2.aws.neon.tech/neondb',
+    'flyby_staging',
+  );
+  const url = new URL(derived);
+  assert.equal(url.pathname, '/flyby_staging');
+  assert.equal(url.username, 'user');
+  assert.equal(url.searchParams.get('sslmode'), 'require');
+  assert.ok(!derived.includes('neondb/'));
+});
+
+test('deriveStagingDatabaseUrl keeps an existing sslmode', () => {
+  const derived = deriveStagingDatabaseUrl(
+    'postgresql://u:p@host/db?sslmode=verify-full',
+    'flyby_staging',
+  );
+  assert.equal(new URL(derived).searchParams.get('sslmode'), 'verify-full');
+});
+
+test('quoteSqlIdent and quoteSqlLiteral escape dangerous characters', () => {
+  assert.equal(quoteSqlIdent('flyby_staging'), '"flyby_staging"');
+  assert.equal(quoteSqlIdent('we"ird'), '"we""ird"');
+  assert.equal(quoteSqlLiteral("o'brien"), "'o''brien'");
+});
+
+test('buildPsqlArgs runs a single statement with ON_ERROR_STOP', () => {
+  const args = buildPsqlArgs('postgresql://u:p@host/db', 'SELECT 1');
+  assert.equal(args[0], 'postgresql://u:p@host/db');
+  assert.ok(args.includes('ON_ERROR_STOP=1'));
+  assert.equal(args[args.length - 1], 'SELECT 1');
+});
+
+test('buildConfig reads the external database overrides', () => {
+  const config = buildConfig({
+    STAGING_DATABASE_MODE: 'external',
+    STAGING_EXTERNAL_DATABASE_URL: 'postgresql://u:p@host/flyby_staging',
+    STAGING_DATABASE_NAME: 'flyby_staging_2',
+    PROD_API_SERVICE_ID: 'srv-prod',
+  });
+  assert.equal(config.databaseMode, 'external');
+  assert.equal(config.externalDatabaseUrl, 'postgresql://u:p@host/flyby_staging');
+  assert.equal(config.stagingDatabaseName, 'flyby_staging_2');
+  assert.equal(config.prodApiServiceId, 'srv-prod');
+  const defaults = buildConfig({});
+  assert.equal(defaults.databaseMode, 'auto');
+  assert.equal(defaults.externalDatabaseUrl, '');
+  assert.equal(defaults.stagingDatabaseName, 'flyby_staging');
 });

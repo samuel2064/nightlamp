@@ -15,6 +15,10 @@ on:
         description: Render plan for the staging Key Value
         required: false
         default: free
+      database_mode:
+        description: Staging database source (auto tries Render Postgres, then the free Neon-derived database; render only; external only)
+        required: false
+        default: auto
       skip_deploy:
         description: Provision the resources without deploying
         required: false
@@ -48,6 +52,7 @@ jobs:
       STAGING_API_PLAN: ${{ inputs.api_plan || '0.5c-512mb' }}
       STAGING_POSTGRES_PLAN: ${{ inputs.postgres_plan || '0.1c-256mb' }}
       STAGING_KEY_VALUE_PLAN: ${{ inputs.key_value_plan || 'free' }}
+      STAGING_DATABASE_MODE: ${{ inputs.database_mode || 'auto' }}
       STAGING_REPORT_PATH: staging-provision.json
     steps:
       - name: Checkout nightlamp
@@ -60,6 +65,9 @@ jobs:
 
       - name: Test the provisioner
         run: npm run test:staging-provision
+
+      - name: Install the psql client (free Neon-derived staging database)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
 
       - name: Resolve the candidate commit
         run: |

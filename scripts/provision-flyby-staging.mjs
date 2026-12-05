@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -61,6 +62,10 @@ export function buildConfig(env = process.env) {
     postgresName: env.STAGING_POSTGRES_NAME || 'flyby-staging-pg',
     keyValueName: env.STAGING_KEY_VALUE_NAME || 'flyby-staging-kv',
     reportPath: env.STAGING_REPORT_PATH || 'staging-provision.json',
+    databaseMode: env.STAGING_DATABASE_MODE || 'auto',
+    externalDatabaseUrl: env.STAGING_EXTERNAL_DATABASE_URL || '',
+    stagingDatabaseName: env.STAGING_DATABASE_NAME || 'flyby_staging',
+    prodApiServiceId: env.PROD_API_SERVICE_ID || 'srv-dak58lm1egvs73957l50',
   };
 }
 
@@ -410,6 +415,70 @@ async function ensurePostgres(client, config, log, dryRun) {
   return { id: instance.id, plan, internalConnectionString: info.internalConnectionString };
 }
 
+// TIR-765 (board correction 2026-12-03: production runs on Neon, no new spend
+// authorized): when the Render workspace has no usable Postgres slot, derive a
+// free staging database from the production DATABASE_URL, which is read from the
+// prod service env vars at runtime and never logged. Same cluster and
+// credentials, separate database name, so production data stays untouched and
+// no Render spend is required.
+export function deriveStagingDatabaseUrl(databaseUrl, databaseName) {
+  const url = new URL(databaseUrl);
+  url.pathname = `/${databaseName}`;
+  if (!url.searchParams.get('sslmode')) url.searchParams.set('sslmode', 'require');
+  return url.toString();
+}
+
+export function quoteSqlIdent(name) {
+  return `"${String(name).replace(/"/g, '""')}"`;
+}
+
+export function quoteSqlLiteral(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+export function buildPsqlArgs(databaseUrl, sql) {
+  return [databaseUrl, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-c', sql];
+}
+
+export function runPsql(databaseUrl, sql) {
+  const result = spawnSync('psql', buildPsqlArgs(databaseUrl, sql), { encoding: 'utf8' });
+  return {
+    status: result.status,
+    stdout: result.stdout || '',
+    stderr: result.stderr || '',
+    error: result.error ? String(result.error) : null,
+  };
+}
+
+export async function resolveExternalDatabase(client, config, log, dryRun) {
+  if (config.externalDatabaseUrl) {
+    log(`using STAGING_EXTERNAL_DATABASE_URL as the staging database (${config.stagingDatabaseName})`);
+    return { url: config.externalDatabaseUrl, source: 'env', databaseName: config.stagingDatabaseName };
+  }
+  const envList = await client.get(`/services/${config.prodApiServiceId}/env-vars?limit=100`, { sensitive: true });
+  const items = unwrapList(envList, 'envVar').filter((item) => typeof item.key === 'string');
+  const prodUrl = String(items.find((item) => item.key === 'DATABASE_URL')?.value || '').trim();
+  if (!prodUrl) throw new Error('DATABASE_URL is not set on the production API service');
+  const stagingUrl = deriveStagingDatabaseUrl(prodUrl, config.stagingDatabaseName);
+  if (dryRun) {
+    log(`dry-run: would derive the staging database ${config.stagingDatabaseName} from the production DATABASE_URL`);
+    return { url: stagingUrl, source: 'derived', databaseName: config.stagingDatabaseName };
+  }
+  const exists = runPsql(prodUrl, `SELECT 1 FROM pg_database WHERE datname = ${quoteSqlLiteral(config.stagingDatabaseName)}`);
+  if (exists.error) throw new Error(`psql is not available: ${exists.error}`);
+  if (exists.status !== 0) throw new Error(`could not query pg_database: ${(exists.stderr || '').trim()}`);
+  if (!/\b1\b/.test(exists.stdout)) {
+    const created = runPsql(prodUrl, `CREATE DATABASE ${quoteSqlIdent(config.stagingDatabaseName)}`);
+    if (created.status !== 0 && !/already exists/i.test(created.stderr || '')) {
+      throw new Error(`could not create the staging database: ${(created.stderr || '').trim()}`);
+    }
+    log(`created the staging database ${config.stagingDatabaseName} on the production Postgres cluster`);
+  } else {
+    log(`reusing the existing staging database ${config.stagingDatabaseName}`);
+  }
+  return { url: stagingUrl, source: 'derived', databaseName: config.stagingDatabaseName };
+}
+
 async function ensureKeyValue(client, config, log, dryRun) {
   const instances = unwrapList(await client.get(`/key-value?ownerId=${config.ownerId}&limit=100`), 'keyValue');
   let instance = findByName(instances, config.keyValueName);
@@ -683,7 +752,9 @@ function usage() {
     'Required environment: RENDER_API_KEY',
     'Optional environment: RENDER_OWNER_ID, FLYBY_REPO, FLYBY_BRANCH, FLYBY_COMMIT,',
     'STAGING_REGION, STAGING_API_PLAN, STAGING_POSTGRES_PLAN, STAGING_KEY_VALUE_PLAN,',
-    'STAGING_POSTGRES_VERSION, STAGING_NODE_VERSION, STAGING_REPORT_PATH',
+    'STAGING_POSTGRES_VERSION, STAGING_NODE_VERSION, STAGING_REPORT_PATH,',
+    'STAGING_DATABASE_MODE (auto|render|external), STAGING_EXTERNAL_DATABASE_URL,',
+    'STAGING_DATABASE_NAME, PROD_API_SERVICE_ID',
   ].join('\n');
 }
 
@@ -752,10 +823,21 @@ export async function main(argv = process.argv.slice(2)) {
     await applyStaticSiteRules(client, webService.id, log);
   }
 
-  const postgres = await attempt('postgres', () => ensurePostgres(client, config, log, args.dryRun));
-  const postgresError = postgres
+  let database = null;
+  if (config.databaseMode !== 'external') {
+    const postgres = await attempt('postgres', () => ensurePostgres(client, config, log, args.dryRun));
+    if (postgres) {
+      database = { url: postgres.internalConnectionString, source: 'render', id: postgres.id, plan: postgres.plan ?? config.postgresPlan };
+    }
+  }
+  if (!database && config.databaseMode !== 'render') {
+    const external = await attempt('external database', () => resolveExternalDatabase(client, config, log, args.dryRun));
+    if (external) database = { url: external.url, source: external.source, databaseName: external.databaseName };
+  }
+  const databaseError = database
     ? null
-    : failures.find((entry) => entry.startsWith('postgres: '))?.slice('postgres: '.length) || 'unknown';
+    : (failures.find((entry) => entry.startsWith('postgres: ') || entry.startsWith('external database: ')) || 'unknown')
+        .replace(/^(postgres|external database): /, '');
 
   const apiUrl = apiService ? serviceUrl(apiService, config.apiServiceName) : `https://${config.apiServiceName.toLowerCase()}.onrender.com`;
   const webUrl = webService ? serviceUrl(webService, config.webServiceName) : `https://${config.webServiceName.toLowerCase()}.onrender.com`;
@@ -775,7 +857,7 @@ export async function main(argv = process.argv.slice(2)) {
     vapidGenerated = vapid.generated;
     if (vapid.generated) log('generated a fresh VAPID key pair for staging');
     apiEnvVars = buildApiEnvVars(apiEnvExisting, {
-      databaseUrl: postgres?.internalConnectionString || '',
+      databaseUrl: database?.url || '',
       redisUrl: keyValue?.internalConnectionString || '',
       allowedOrigins: mergeOrigins(existingMap.get('ALLOWED_ORIGINS'), webUrl),
       vapid,
@@ -783,10 +865,10 @@ export async function main(argv = process.argv.slice(2)) {
       adminApiKey: existingMap.get('ADMIN_API_KEY') || randomBytes(32).toString('hex'),
       nodeVersion: config.nodeVersion,
     });
-    if (postgres && keyValue) {
+    if (database && keyValue) {
       await putEnvVars(client, apiService.id, apiEnvVars, log);
     } else {
-      log('skipping the API environment update: the staging Postgres or Key Value is not available');
+      log('skipping the API environment update: the staging database or Key Value is not available');
     }
   }
 
@@ -804,11 +886,16 @@ export async function main(argv = process.argv.slice(2)) {
     region: config.region,
     plans: {
       api: apiServiceResult?.plan ?? config.apiPlan,
-      postgres: postgres?.plan ?? config.postgresPlan,
+      postgres: database?.plan ?? config.postgresPlan,
       keyValue: keyValue?.plan ?? config.keyValuePlan,
     },
-    postgresId: postgres?.id ?? null,
-    postgresError,
+    database: {
+      source: database?.source ?? null,
+      name: database?.databaseName ?? (database?.source === 'render' ? config.postgresName : null),
+      id: database?.id ?? null,
+    },
+    postgresId: database?.source === 'render' ? database.id : null,
+    postgresError: databaseError,
     keyValueId: keyValue?.id ?? null,
     apiServiceId: apiService?.id ?? null,
     webServiceId: webService?.id ?? null,
@@ -822,11 +909,11 @@ export async function main(argv = process.argv.slice(2)) {
   };
 
   if (!args.skipDeploy) {
-    if (apiService && postgres && keyValue) {
+    if (apiService && database && keyValue) {
       report.apiDeploy = await deployAndWait(client, apiService.id, config.commit, log);
       report.health = await waitForHealth(apiUrl, log);
     } else {
-      log('skipping the API deploy: the staging Postgres or Key Value is not available');
+      log('skipping the API deploy: the staging database or Key Value is not available');
     }
     if (webService) {
       report.webDeploy = await deployAndWait(client, webService.id, config.commit, log);
