@@ -110,7 +110,7 @@ async function main() {
   log(`airports columns: ${(cols.stdout || '').trim().split('\n').filter(Boolean).pop() ?? 'query failed'}`);
   }
 
-  const start = new Date(Date.now() - 45 * 60 * 1000).toISOString();
+  const start = new Date(Date.now() - 120 * 60 * 1000).toISOString();
   const logs = await requestWithRetry(
     client,
     'GET',
@@ -124,17 +124,18 @@ async function main() {
   for (const entry of entries) {
     const line = String(entry?.message ?? entry?.line ?? JSON.stringify(entry));
     if (/postgres(ql)?:\/\//i.test(line)) continue;
-    if (/\b(error|ERROR|P[0-9]{4}|does not exist|failed|airports|Prisma)\b/i.test(line) || /"status":500/.test(line)) {
+    if (line.includes('/api/health')) continue;
+    if (/\b(error|ERROR|P[0-9]{4}|does not exist|failed|airports|Prisma|warn)\b/i.test(line) || /"status":(500|400)\b/.test(line)) {
       log(`log: ${line.slice(0, 300)}`);
       printed += 1;
     }
   }
   log(`printed ${printed} error-ish log lines`);
-  if (printed === 0) {
-    for (const entry of entries.slice(0, 40)) {
+  if (printed < 40) {
+    for (const entry of entries.slice(0, 60)) {
       const line = String(entry?.message ?? JSON.stringify(entry));
       if (/postgres(ql)?:\/\//i.test(line)) continue;
-      log('raw: ' + line.slice(0, 240));
+      if (!line.includes('/api/health')) log('raw: ' + line.slice(0, 400));
     }
   }
 }
