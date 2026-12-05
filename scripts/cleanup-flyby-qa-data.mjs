@@ -263,7 +263,7 @@ async function main() {
 
   if (cmd === 'subs' || cmd === 'all') {
     {
-      const external = process.env.PG_CONN || databaseUrl;
+      const external = databaseUrl;
       if (!external) throw new Error('no database connection string available');
       await deleteSubscriptions(external);
     }
