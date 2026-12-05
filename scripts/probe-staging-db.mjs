@@ -62,7 +62,22 @@ async function main() {
   });
   const external = String(info?.externalConnectionString || '').trim();
   log(`staging postgres external connection ${external ? 'present' : 'MISSING'} (value not logged)`);
-  const probeUrl = external || databaseUrl;
+  let probeUrl = external || databaseUrl;
+  const baseUrl = new URL(probeUrl);
+  const sslModes = ['require', 'allow', 'prefer', 'disable'];
+  let working = null;
+  for (const mode of sslModes) {
+    const candidate = new URL(probeUrl);
+    candidate.searchParams.set('sslmode', mode);
+    const test = runPsql(candidate.toString(), 'SELECT 1');
+    if (!test.error && test.status === 0) {
+      working = candidate.toString();
+      log(`psql connection works with sslmode=${mode}`);
+      break;
+    }
+  }
+  if (!working) throw new Error('psql could not connect to the staging postgres with any sslmode');
+  probeUrl = working;
 
   const queries = [
     ['tables', "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public'"],
