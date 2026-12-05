@@ -111,15 +111,24 @@ async function main() {
   }
 
   const start = new Date(Date.now() - 120 * 60 * 1000).toISOString();
-  const logs = await requestWithRetry(
-    client,
-    'GET',
-    `/logs?ownerId=${OWNER_ID}&resource=${STAGING_API_SERVICE_ID}&startTime=${encodeURIComponent(start)}&endTime=${encodeURIComponent(new Date().toISOString())}&limit=100`,
-    undefined,
-    { sensitive: true },
-  );
-  const entries = Array.isArray(logs) ? logs : logs?.logs ?? [];
-  log(`fetched ${entries.length} log lines for the staging API since ${start}`);
+  const end = new Date().toISOString();
+  const base = `/logs?ownerId=${OWNER_ID}&resource=${STAGING_API_SERVICE_ID}&startTime=${encodeURIComponent(start)}&endTime=${encodeURIComponent(end)}&limit=100`;
+  const queries = [
+    ['text-error', `${base}&text=*error*&direction=backward`],
+    ['text-prisma', `${base}&text=*prisma*&direction=backward`],
+    ['path-airports', `${base}&path=/api/airports*&direction=backward`],
+  ];
+  for (const [label, url] of queries) {
+    const logs = await requestWithRetry(client, 'GET', url, undefined, { sensitive: true });
+    const entries = Array.isArray(logs) ? logs : logs?.logs ?? [];
+    log(`fetched ${entries.length} log lines for ${label}`);
+    for (const entry of entries) {
+      const line = String(entry?.message ?? JSON.stringify(entry));
+      if (/postgres(ql)?:\/\//i.test(line)) continue;
+      log(`${label}: ${line.slice(0, 500)}`);
+    }
+  }
+  return;
   let printed = 0;
   for (const entry of entries) {
     const line = String(entry?.message ?? entry?.line ?? JSON.stringify(entry));
