@@ -155,13 +155,14 @@ async function readServiceEnv(client) {
   log(`env read ok: ${items.length} vars; ADMIN_API_KEY ${adminKey ? 'present' : 'MISSING'}; DATABASE_URL ${databaseUrl ? 'present' : 'MISSING'}`);
   if (!adminKey) throw new Error('ADMIN_API_KEY is not set on the prod flyby-api service');
   if (!databaseUrl) throw new Error('DATABASE_URL is not set on the prod flyby-api service');
-  const dbName = (() => {
-    try { return new URL(databaseUrl).pathname.replace(/^\//, ''); } catch { return ''; }
-  })();
-  return { adminKey, dbName };
+  return { adminKey, databaseUrl };
 }
 
-async function resolveExternalConn(client, dbName) {
+async function resolveExternalConn(client, databaseUrl) {
+  const internalHost = (() => {
+    try { return new URL(databaseUrl).hostname; } catch { return ''; }
+  })();
+  log(`prod DATABASE_URL internal host: ${internalHost || 'unknown'}`);
   const service = await requestWithRetry(client, 'GET', `/services/${PROD_API_SERVICE_ID}`, undefined, { sensitive: true });
   const ownerId = service?.service?.ownerId ?? service?.ownerId;
   log(`service ownerId: ${ownerId ?? 'unknown'}`);
@@ -174,15 +175,29 @@ async function resolveExternalConn(client, dbName) {
   );
   const postgres = unwrapList(postgresList, 'postgres');
   log(`postgres instances visible: ${postgres.map((p) => `${p.id}/${p.name}`).join(', ') || 'none'}`);
-  const target = postgres.find((p) => p.databaseName === dbName || (p.name || '').toLowerCase().includes('flyby'))
-    || postgres[0];
-  if (!target) throw new Error('no Render Postgres found for cleanup');
+  let target = null;
+  let connInfo = null;
+  for (const candidate of postgres) {
+    const info = await requestWithRetry(client, 'GET', `/postgres/${candidate.id}/connection-info`, undefined, { sensitive: true });
+    const host = (() => {
+      try { return new URL(info?.internalConnectionString || '').hostname; } catch { return ''; }
+    })();
+    if (internalHost && host === internalHost) {
+      target = candidate;
+      connInfo = info;
+      break;
+    }
+  }
+  if (!target) {
+    target = postgres.find((p) => p.name === 'flyby-db') || postgres[0];
+    if (target) {
+      connInfo = await requestWithRetry(client, 'GET', `/postgres/${target.id}/connection-info`, undefined, { sensitive: true });
+    }
+  }
+  if (!target || !connInfo?.externalConnectionString) throw new Error('could not resolve the prod Postgres for cleanup');
   log(`using postgres instance ${target.id} (name ${target.name})`);
-  const connInfo = await requestWithRetry(client, 'GET', `/postgres/${target.id}/connection-info`, undefined, { sensitive: true });
-  const external = connInfo?.externalConnectionString;
-  if (!external) throw new Error('no externalConnectionString available');
   log('got external connection string (value not logged)');
-  return external;
+  return connInfo.externalConnectionString;
 }
 
 async function deleteSubscriptions(external) {
@@ -203,7 +218,7 @@ async function main() {
   const client = new RenderClient(apiKey);
   log(`api base: ${apiBase()}; cmd=${cmd}`);
 
-  const { adminKey, dbName } = await readServiceEnv(client);
+  const { adminKey, databaseUrl } = await readServiceEnv(client);
 
   if (cmd === 'reports' || cmd === 'all') {
     let deletedReports = 0;
@@ -222,7 +237,7 @@ async function main() {
 
   if (cmd === 'resolve' || cmd === 'all') {
     await phase('resolve', async () => {
-      const external = await resolveExternalConn(client, dbName);
+      const external = await resolveExternalConn(client, databaseUrl);
       const envFile = process.env.GITHUB_ENV;
       if (envFile) {
         const fs = await import('node:fs');
