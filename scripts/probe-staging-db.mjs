@@ -42,6 +42,12 @@ async function main() {
   if (!apiKey) throw new Error('RENDER_API_KEY is required');
   const client = new RenderClient(apiKey);
 
+  const svc = await requestWithRetry(client, 'GET', `/services/${STAGING_API_SERVICE_ID}`, undefined, { sensitive: true });
+  const details = svc?.service?.serviceDetails?.envSpecificDetails ?? {};
+  log(`service startCommand: ${details.startCommand ?? 'n/a'}`);
+  log(`service preDeployCommand: ${details.preDeployCommand ?? 'n/a'}`);
+  log(`service plan: ${svc?.service?.serviceDetails?.plan ?? 'n/a'} status: ${svc?.service?.status ?? 'n/a'}`);
+
   const envList = await requestWithRetry(
     client,
     'GET',
