@@ -102,6 +102,27 @@ async function main() {
     "SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema='public' AND table_name='airports'",
   );
   log(`airports columns: ${(cols.stdout || '').trim().split('\n').filter(Boolean).pop() ?? 'query failed'}`);
+
+  const start = new Date(Date.now() - 45 * 60 * 1000).toISOString();
+  const logs = await requestWithRetry(
+    client,
+    'GET',
+    `/logs?resource=${STAGING_API_SERVICE_ID}&startTime=${encodeURIComponent(start)}&limit=200`,
+    undefined,
+    { sensitive: true },
+  );
+  const entries = Array.isArray(logs) ? logs : logs?.logs ?? [];
+  log(`fetched ${entries.length} log lines for the staging API since ${start}`);
+  let printed = 0;
+  for (const entry of entries) {
+    const line = String(entry?.message ?? entry?.line ?? JSON.stringify(entry));
+    if (/postgres(ql)?:\/\//i.test(line)) continue;
+    if (/\b(error|Error|ERROR|P[0-9]{4}|does not exist|failed)\b/.test(line)) {
+      log(`log: ${line.slice(0, 300)}`);
+      printed += 1;
+    }
+  }
+  log(`printed ${printed} error-ish log lines`);
 }
 
 main().catch((error) => {
