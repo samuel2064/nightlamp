@@ -8,6 +8,7 @@ import { RenderClient, unwrapList, runPsql, sleep } from './provision-flyby-stag
 
 const STAGING_API_SERVICE_ID = process.env.STAGING_API_SERVICE_ID || 'srv-dc29tphksfps73dh9lc0';
 const STAGING_POSTGRES_ID = process.env.STAGING_POSTGRES_ID || 'dpg-dc9pcrbm8hqs73992tm0-a';
+const OWNER_ID = process.env.RENDER_OWNER_ID || 'tea-d8gnu3reo5us7384la60';
 const MAX_RETRIES = 3;
 const RETRY_BASE_MS = 2000;
 
@@ -113,7 +114,7 @@ async function main() {
   const logs = await requestWithRetry(
     client,
     'GET',
-    `/logs?resource=${STAGING_API_SERVICE_ID}&startTime=${encodeURIComponent(start)}&endTime=${encodeURIComponent(new Date().toISOString())}&limit=200`,
+    `/logs?ownerId=${OWNER_ID}&resource=${STAGING_API_SERVICE_ID}&type=app&startTime=${encodeURIComponent(start)}&endTime=${encodeURIComponent(new Date().toISOString())}&limit=100`,
     undefined,
     { sensitive: true },
   );
