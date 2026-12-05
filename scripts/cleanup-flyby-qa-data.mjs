@@ -178,7 +178,13 @@ async function resolveExternalConn(client, databaseUrl) {
   let target = null;
   let connInfo = null;
   for (const candidate of postgres) {
-    const info = await requestWithRetry(client, 'GET', `/postgres/${candidate.id}/connection-info`, undefined, { sensitive: true });
+    let info = null;
+    try {
+      info = await requestWithRetry(client, 'GET', `/postgres/${candidate.id}/connection-info`, undefined, { sensitive: true });
+    } catch (error) {
+      log(`skipping postgres ${candidate.id} (${candidate.name}): connection-info failed: ${error.message}`);
+      continue;
+    }
     const host = (() => {
       try { return new URL(info?.internalConnectionString || '').hostname; } catch { return ''; }
     })();
@@ -204,6 +210,8 @@ async function deleteSubscriptions(external) {
   const db = new pg.Client({ connectionString: external, ssl: { rejectUnauthorized: false } });
   await db.connect();
   try {
+    const before = await db.query('SELECT id FROM "NotificationSubscription" ORDER BY id');
+    log(`DB has ${before.rowCount} subscription rows: ${before.rows.map((r) => r.id).join(', ') || 'none'}`);
     const res = await db.query('DELETE FROM "NotificationSubscription" WHERE id = ANY($1) RETURNING id', [SUBSCRIPTION_IDS]);
     log(`subscriptions: ${res.rowCount} deleted (${res.rows.map((r) => r.id).join(', ') || 'none matched'})`);
   } finally {
@@ -224,19 +232,19 @@ async function main() {
     let deletedReports = 0;
     let absentReports = 0;
     let skippedReports = 0;
-    await phase('reports', async () => {
+    {
       for (const id of REPORT_IDS) {
         const result = await deleteReport(adminKey, id);
         if (result === 'deleted') deletedReports += 1;
         else if (result === 'absent') absentReports += 1;
         else skippedReports += 1;
       }
-    });
+    }
     log(`reports: ${deletedReports} deleted, ${absentReports} already absent, ${skippedReports} skipped`);
   }
 
   if (cmd === 'resolve' || cmd === 'all') {
-    await phase('resolve', async () => {
+    {
       const external = await resolveExternalConn(client, databaseUrl);
       const envFile = process.env.GITHUB_ENV;
       if (envFile) {
@@ -244,19 +252,19 @@ async function main() {
         fs.appendFileSync(envFile, `PG_CONN<<EOF\n${external}\nEOF\n`);
         log('wrote PG_CONN to GITHUB_ENV (masked in logs)');
       }
-    });
+    }
   }
 
   if (cmd === 'subs' || cmd === 'all') {
-    await phase('subscriptions', async () => {
+    {
       const external = process.env.PG_CONN;
       if (!external) throw new Error('PG_CONN not set (run resolve first)');
       await deleteSubscriptions(external);
-    });
+    }
   }
 
   if (cmd === 'verify' || cmd === 'all') {
-    await phase('verify', async () => {
+    {
       const subs = await fetchWithRetry(`${PROD_API_URL}/api/subscriptions`, { headers: { Accept: 'application/json' } });
       const remaining = (subs.payload?.subscriptions ?? []).map((s) => s.id);
       log(`verify /api/subscriptions now lists: ${remaining.join(', ') || '(none)'}`);
@@ -267,7 +275,7 @@ async function main() {
       const seaIds = (Array.isArray(sea.payload) ? sea.payload : []).map((r) => r.id);
       const leftoverReports = REPORT_IDS.filter((id) => seaIds.includes(id));
       log(`verify SEA wait-times: ${seaIds.length} rows remain; listed test rows remaining: ${leftoverReports.length === 0 ? 'none' : leftoverReports.join(', ')}`);
-    });
+    }
   }
 
   log(`DONE cmd=${cmd}`);
