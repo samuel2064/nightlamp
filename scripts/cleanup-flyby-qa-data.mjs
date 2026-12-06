@@ -6,7 +6,7 @@
 // API route (TIR-1758), so they are deleted DB-side via the Render Postgres
 // external connection string.
 //
-// Re-runnable sweep: push any change to this file or the workflow to re-trigger.
+// Re-runnable sweep: push any change to this file or the workflow to re-trigger. (touch)
 // Credentials (RENDER_API_KEY, ADMIN_API_KEY, DB connection string) are read
 // from the Render API at runtime and are NEVER logged. Only row ids, counts,
 // and HTTP statuses are printed.
