@@ -1,6 +1,6 @@
 {
-  "run": "44299379233",
-  "startedAt": "2026-11-18T11:57:37.634Z",
+  "run": "47695876494",
+  "startedAt": "2026-12-06T20:09:51.354Z",
   "backendUrl": "https://nightlamp-api.onrender.com",
   "identity": {
     "id": "user_3LtREI9rJxiLlyzoPcuwvWd7ayd",
@@ -11,7 +11,7 @@
     "alg": "RS256",
     "kid": "ins_3EzDIgqXss1pzQBDsG8owOCTBIp",
     "iss": "https://capable-goldfish-98.clerk.accounts.dev",
-    "exp": 1795003118,
+    "exp": 1796587852,
     "version": 2,
     "claimKeys": [
       "exp",
@@ -30,36 +30,36 @@
   },
   "memberAccess": {
     "teamsVisible": 0,
-    "eventsStatus": 200,
-    "eventsCount": 0,
-    "remediationRunsStatus": 200,
-    "checkResultsStatus": 200,
+    "eventsStatus": 403,
+    "eventsCount": null,
+    "remediationRunsStatus": 403,
+    "checkResultsStatus": 403,
     "note": "the identity has no team visible through GET /api/teams, so the member case could not be exercised"
   },
   "noMembershipAccess": {
     "contract": 403,
-    "eventsStatus": 200,
-    "eventsCount": 0,
-    "eventsMeetsContract": false,
-    "remediationRunsStatus": 200,
-    "remediationRunsMeetsContract": false,
-    "checkResultsStatus": 200,
-    "checkResultsMeetsContract": false
+    "eventsStatus": 403,
+    "eventsCount": null,
+    "eventsMeetsContract": true,
+    "remediationRunsStatus": 403,
+    "remediationRunsMeetsContract": true,
+    "checkResultsStatus": 403,
+    "checkResultsMeetsContract": true
   },
   "teamCreation": {
     "attempts": [
       {
         "shape": "no-owner-id",
-        "status": 400
-      },
-      {
-        "shape": "clerk-owner-id",
-        "status": 403
+        "status": 200
       }
     ],
     "contract": 200
   },
-  "cleanup": null,
+  "cleanup": {
+    "teamId": "af460125-d6d6-436e-9526-e3b2fa6272c5",
+    "status": 200,
+    "done": true
+  },
   "probes": [
     {
       "probe": "anonymous-events",
@@ -103,28 +103,31 @@
       "probe": "signed-in-events",
       "method": "GET",
       "path": "/api/events",
-      "status": 200,
+      "status": 403,
       "contract": 403,
-      "meetsContract": false,
-      "count": 0
+      "meetsContract": true,
+      "error": "A team membership is required to access this resource",
+      "code": "FORBIDDEN"
     },
     {
       "probe": "signed-in-remediation-runs",
       "method": "GET",
       "path": "/api/remediation/runs",
-      "status": 200,
+      "status": 403,
       "contract": 403,
-      "meetsContract": false,
-      "count": 0
+      "meetsContract": true,
+      "error": "A team membership is required to access this resource",
+      "code": "FORBIDDEN"
     },
     {
       "probe": "signed-in-check-results",
       "method": "GET",
       "path": "/api/check-results",
-      "status": 200,
+      "status": 403,
       "contract": 403,
-      "meetsContract": false,
-      "count": 0
+      "meetsContract": true,
+      "error": "A team membership is required to access this resource",
+      "code": "FORBIDDEN"
     },
     {
       "probe": "signed-in-acknowledge-unknown-id",
@@ -139,20 +142,44 @@
       "probe": "signed-in-create-team-without-owner-id",
       "method": "POST",
       "path": "/api/teams",
-      "status": 400,
+      "status": 200,
       "contract": 200,
-      "meetsContract": false,
-      "error": "name, slug, and ownerId are required"
+      "meetsContract": true
     },
     {
-      "probe": "signed-in-create-team-with-clerk-owner-id",
-      "method": "POST",
+      "probe": "signed-in-teams-after-create",
+      "method": "GET",
       "path": "/api/teams",
-      "status": 403,
+      "status": 200,
       "contract": 200,
-      "meetsContract": false,
-      "error": "You can only create a team that you own",
-      "code": "FORBIDDEN"
+      "meetsContract": true,
+      "count": 1,
+      "teamCount": 1
+    },
+    {
+      "probe": "signed-in-events-with-created-team",
+      "method": "GET",
+      "path": "/api/events",
+      "status": 200,
+      "contract": 200,
+      "meetsContract": true,
+      "count": 0
+    },
+    {
+      "probe": "signed-in-team-path-after-create",
+      "method": "GET",
+      "path": "/api/teams/af460125-d6d6-436e-9526-e3b2fa6272c5",
+      "status": 200,
+      "contract": 200,
+      "meetsContract": true
+    },
+    {
+      "probe": "signed-in-delete-created-team",
+      "method": "DELETE",
+      "path": "/api/teams/af460125-d6d6-436e-9526-e3b2fa6272c5",
+      "status": 200,
+      "contract": 200,
+      "meetsContract": true
     }
   ],
   "steps": [
@@ -182,7 +209,7 @@
     },
     {
       "name": "clerk-session-created",
-      "detail": "sess_3MHMUug6KG6Qy209ibOA3XqMeNT"
+      "detail": "sess_3N7Aa84NoMiVZpz8H8Jj7DLPGTm"
     },
     {
       "name": "clerk-token-minted",
@@ -190,17 +217,18 @@
     },
     {
       "name": "clerk-session-revoked",
-      "detail": "sess_3MHMUug6KG6Qy209ibOA3XqMeNT"
+      "detail": "sess_3N7Aa84NoMiVZpz8H8Jj7DLPGTm"
     }
   ],
-  "findings": [
-    "a signed-in identity with no membership is answered 200 on GET /api/events (contract 403); it can read 0 unscoped rows",
-    "a signed-in identity with no membership is answered 200 on GET /api/remediation/runs (contract 403)",
-    "a signed-in identity with no membership is answered 200 on GET /api/check-results (contract 403)",
-    "the build refuses to create a team for the authenticated identity (no-owner-id=400, clerk-owner-id=403); the member case is unreachable"
+  "findings": [],
+  "createdArtifacts": [
+    {
+      "kind": "team",
+      "id": "af460125-d6d6-436e-9526-e3b2fa6272c5",
+      "slug": "noc263-verify-47695876494"
+    }
   ],
-  "createdArtifacts": [],
   "valuesIncluded": false,
   "finished": true,
-  "finishedAt": "2026-11-18T11:57:56.730Z"
+  "finishedAt": "2026-12-06T20:10:10.169Z"
 }
