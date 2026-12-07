@@ -31,7 +31,7 @@ Write-Host "Branch:   feat/noc-turso-zero-cost-storage" -ForegroundColor Gray
 Write-Host "Secret store: $SECRET_FILE (DPAPI-protected)" -ForegroundColor Gray
 
 # --- Step 1: Verify worktree, branch, and commit ------------------------------
-Write-Host "`n[1/7] Verifying worktree, branch, and commit..." -ForegroundColor Cyan
+Write-Host "`n[1/8] Verifying worktree, branch, and commit..." -ForegroundColor Cyan
 
 if (-not (Test-Path $WORKTREE)) {
     Write-Error "Worktree not found: $WORKTREE"
@@ -76,7 +76,7 @@ if ($status) {
 Write-Host "  Working tree clean" -ForegroundColor Green
 
 # --- Step 2: Install locked dependencies (before credentials) -----------------
-Write-Host "`n[2/7] Installing locked dependencies..." -ForegroundColor Cyan
+Write-Host "`n[2/8] Installing locked dependencies..." -ForegroundColor Cyan
 npm ci 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Error 'npm ci failed.'
@@ -86,7 +86,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host '  Locked dependencies installed' -ForegroundColor Green
 
 # --- Step 3: TypeScript compilation (before credentials) ----------------------
-Write-Host "`n[3/7] Verifying TypeScript compilation..." -ForegroundColor Cyan
+Write-Host "`n[3/8] Verifying TypeScript compilation..." -ForegroundColor Cyan
 npx tsc --noEmit 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Error 'TypeScript compilation failed.'
@@ -96,7 +96,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host '  TypeScript compilation: OK' -ForegroundColor Green
 
 # --- Step 4: Filesystem permission setup (BEFORE credentials) -----------------
-Write-Host "`n[4/7] Configuring filesystem permissions (no admin required)..." -ForegroundColor Cyan
+Write-Host "`n[4/8] Configuring filesystem permissions (no admin required)..." -ForegroundColor Cyan
 
 if (-not (Test-Path $SECRET_DIR)) {
     New-Item -ItemType Directory -Path $SECRET_DIR -Force | Out-Null
@@ -106,7 +106,8 @@ if (-not (Test-Path $SECRET_DIR)) {
 $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 Write-Host "  Restricting directory access to: $currentUser" -ForegroundColor Gray
 
-icacls "$SECRET_DIR" /inheritance:r /grant:"$currentUser":(F) 2>&1
+# Correct icacls syntax: entire grant string is inside the quotes
+& icacls.exe "$SECRET_DIR" /inheritance:r /grant:r "${currentUser}:(OI)(CI)F" 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Failed to restrict directory permissions on $SECRET_DIR"
     Pop-Location
@@ -130,7 +131,7 @@ Write-Host "  Dummy file permission test: PASS" -ForegroundColor Green
 Write-Host "  Directory restricted to current user only (no inheritance)" -ForegroundColor Green
 
 # --- Step 5: DPAPI encryption/decryption round-trip test ----------------------
-Write-Host "`n[5/7] Running DPAPI encryption/decryption round-trip test..." -ForegroundColor Cyan
+Write-Host "`n[5/8] Running DPAPI encryption/decryption round-trip test..." -ForegroundColor Cyan
 
 function Encrypt-DpapiString([string] $plainText) {
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($plainText)
@@ -161,7 +162,7 @@ Write-Host '  DPAPI round-trip test: PASS' -ForegroundColor Green
 Write-Host '  DPAPI CurrentUser scope: functional' -ForegroundColor Green
 
 # --- Step 6: Prompt for credentials -------------------------------------------
-Write-Host "`n[6/7] Enter Turso staging database credentials:" -ForegroundColor Cyan
+Write-Host "`n[6/8] Enter Turso staging database credentials:" -ForegroundColor Cyan
 
 $tursoUrl = Read-Host -Prompt 'TURSO_DATABASE_URL (e.g. libsql://nightlamp-staging-<org>.turso.io)'
 
@@ -188,7 +189,7 @@ Write-Host 'TURSO_AUTH_TOKEN input is hidden (no characters will appear on scree
 $secureToken = Read-Host -AsSecureString -Prompt 'TURSO_AUTH_TOKEN'
 
 # --- Step 7: Convert SecureString once, encrypt with DPAPI, store -------------
-Write-Host "`n[7/7] Encrypting credentials with Windows DPAPI..." -ForegroundColor Cyan
+Write-Host "`n[7/8] Encrypting credentials with Windows DPAPI..." -ForegroundColor Cyan
 
 # Convert SecureString to plaintext exactly once via a pinned BSTR pointer
 $bstrPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
@@ -218,7 +219,7 @@ $credentialPayload = @{
 $credentialPayload | Out-File -FilePath $SECRET_FILE -Encoding utf8
 
 # Restrict the file to current user only using icacls
-icacls "$SECRET_FILE" /inheritance:r /grant:"$currentUser":(F) 2>&1
+& icacls.exe "$SECRET_FILE" /inheritance:r /grant:r "${currentUser}:F" 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Failed to restrict file permissions on $SECRET_FILE"
     # Remove the file to prevent any plaintext exposure
