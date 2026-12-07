@@ -80,7 +80,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/browser" --no-save puppeteer-core@24.15.0
           echo "PUPPETEER_CORE_PATH=$RUNNER_TEMP/browser/node_modules/puppeteer-core" >> "$GITHUB_ENV"
           echo "NODE_PATH=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"
-          node -e "require(process.env.PUPPETEER_CORE_PATH); console.log('puppeteer-core loaded')"
+          node -e "require('$RUNNER_TEMP/browser/node_modules/puppeteer-core'); console.log('puppeteer-core loaded')"
 
       - name: Locate the Chrome binary
         run: |
