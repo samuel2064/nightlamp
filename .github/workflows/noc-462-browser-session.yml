@@ -94,6 +94,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           passed="$(jq -r '.probesPassed // 0' "$RESULT_FILE")"
           total="$(jq -r '.probesTotal // 0' "$RESULT_FILE")"
+          jq -r '.probes[]? | select(.ok == false) | "::error::failing probe: \(.label) expected \(.expected|join("/")) got \(.status)"' "$RESULT_FILE" || true
+          jq -r '"::error::contract mismatches: \(.identity.contractMismatches // 0), run invalid: \(.identity.runInvalid // false) \(.identity.runInvalidReason // "")"' "$RESULT_FILE" || true
           if [ "$total" = "0" ] || [ "$passed" != "$total" ]; then
             echo "::error::the controlled identity verification reported $passed/$total probes"
             exit 1
@@ -110,6 +112,45 @@ jobs:
             echo "::error::the controlled identity verification exited with $code"
             exit 1
           fi
+
+  controlled-identity-baseline:
+    name: Baseline for the shared controlled identity script on main
+    needs: guard-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      FRONTEND_SERVICE_ID: ${{ secrets.RENDER_FRONTEND_SERVICE_ID }}
+      RESULT_FILE: /tmp/controlled-identity-baseline.json
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          ref: main
+
+      - name: Run the controlled identity verification on main
+        id: baseline
+        run: |
+          set +e
+          node ops/verify-controlled-identities.js
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "the controlled identity verification on main exited with $code"
+
+      - name: Report the baseline probe result
+        if: always()
+        run: |
+          if [ ! -f "$RESULT_FILE" ]; then
+            echo "::error::the baseline verification produced no report"
+            exit 1
+          fi
+          passed="$(jq -r '.probesPassed // 0' "$RESULT_FILE")"
+          total="$(jq -r '.probesTotal // 0' "$RESULT_FILE")"
+          echo "::notice::the main baseline reports $passed/$total probes"
+          jq -r '.probes[]? | select(.ok == false) | "::notice::baseline failing probe: \(.label) expected \(.expected|join("/")) got \(.status)"' "$RESULT_FILE" || true
 
   browser-session:
     name: Run the browser session matrix against the serving frontend

@@ -223,13 +223,32 @@ async function createControlledUser(label) {
 }
 
 async function createControlledOwner() {
-  const created = await createControlledUser('owner');
-  if (!created) return null;
+  const email = `controlled-owner-${Date.now()}@${emailDomain}`;
+  const password = 'controlled-verification-' + Date.now();
+  const firstName = 'Controlled';
+  const lastName = 'Owner';
   
+  const createResponse = await clerkRequest('POST', '/users', {
+    email_address: [email],
+    password,
+    first_name: firstName,
+    last_name: lastName,
+    skip_password_requirement: true,
+    skip_password_confirmation: true,
+  });
+  
+  log(`POST create controlled owner user -> HTTP ${createResponse.status}`);
+  if (createResponse.status < 200 || createResponse.status >= 300 || !createResponse.body || !createResponse.body.id) {
+    log(`  Failed to create controlled owner: ${createResponse.status}`);
+    return null;
+  }
+  
+  const userId = createResponse.body.id;
+  log(`Created controlled owner: ${userId} (${email})`);
   report.identity.controlledOwnerCreated = true;
-  report.identity.controlledOwnerId = created.userId;
+  report.identity.controlledOwnerId = userId;
   
-  return created.userId;
+  return userId;
 }
 
 async function deleteControlledOwner(userId) {
