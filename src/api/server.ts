@@ -5,7 +5,7 @@ import { BillingApi } from '../billing/billing-api';
 import { StripeClient } from '../billing/stripe-client';
 import { runRemediation, getRemediationLogs, getRemediationRuns, approveRun, rejectRun, retryRun, listPolicies, updatePolicy } from '../remediation/engine';
 import { getOrCreatePlaybookEntry } from '../playbook';
-import { FailureType } from '../classifier';
+import { FailureType, classifyFailure } from '../classifier';
 import { matchPlaybookEntries, getCorrelatedPatterns } from '../playbook/matcher';
 import { PerfApi } from '../performance/perf-api';
 import { ApiLatencyTracker, ApiCache, cacheKey } from '../performance/api-latency';
@@ -30,7 +30,7 @@ import {
   type EndpointCheckType,
 } from '../engine/endpoint-check';
 import { defaultHostResolver, defaultTargetPolicy, HostResolver } from '../engine/outbound-safety';
-import { getPolicyForSeverity, getOnCallAt, ESCALATION_POLICIES, buildSelfMonitorDashboard, computeErrorBudgetStatus, SELF_MONITOR_DEFAULTS } from '../alerting';
+import { getPolicyForSeverity, getOnCallAt, ESCALATION_POLICIES, buildSelfMonitorDashboard, computeErrorBudgetStatus, SELF_MONITOR_DEFAULTS, evaluateAndNotify } from '../alerting';
 import { nodeHTTPRequestHandler } from '@trpc/server/adapters/node-http';
 import { handleSSERequest } from './sse';
 import { createPlaybookEngine } from '../playbook/engine';
@@ -1563,8 +1563,139 @@ const id = uuidv4();
           res.end(body);
           return;
         }
+        if (req.method === 'POST') {
+          if (!requireTenantScope(res, teamId)) {
+            return;
+          }
+          let body = '';
+          req.on('data', (chunk) => { body += chunk; });
+          req.on('end', () => {
+            let payload: any;
+            try {
+              payload = JSON.parse(body);
+            } catch {
+              res.writeHead(400);
+              res.end(JSON.stringify({ error: 'Invalid JSON body' }));
+              return;
+            }
+            const { id: clientId, source, name, config, enabled } = payload;
+            if (!source || !name) {
+              res.writeHead(400);
+              res.end(JSON.stringify({ error: 'source and name are required' }));
+              return;
+            }
+            const checkId = clientId || uuidv4();
+            const configJson = JSON.stringify(config ?? {});
+            const enabledFlag = enabled === false ? 0 : 1;
+            db.run(
+              'INSERT INTO checks (id, team_id, source, name, config, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, datetime(\'now\'), datetime(\'now\'))',
+              [checkId, teamId, source, name, configJson, enabledFlag]
+            );
+            const row = db.exec('SELECT id, source, name, config, enabled, created_at, updated_at FROM checks WHERE id = ?', [checkId]);
+            const created = row.length > 0 && row[0].values.length > 0
+              ? {
+                  id: row[0].values[0][0],
+                  source: row[0].values[0][1],
+                  name: row[0].values[0][2],
+                  config: JSON.parse(String(row[0].values[0][3])),
+                  enabled: row[0].values[0][4] === 1,
+                  createdAt: row[0].values[0][5],
+                  updatedAt: row[0].values[0][6],
+                }
+              : null;
+            res.writeHead(201);
+            res.end(JSON.stringify({ check: created }));
+          });
+          return;
+        }
         res.writeHead(405);
         res.end(JSON.stringify({ error: 'Method not allowed' }));
+        return;
+      }
+
+      if (path.match(/^\/api\/monitors\/[^/]+\/run\/?$/) && req.method === 'POST') {
+        if (!requireTenantScope(res, teamId)) {
+          return;
+        }
+        const match = path.match(/^\/api\/monitors\/([^/]+)\/run\/?$/);
+        const checkId = match?.[1];
+        if (!checkId) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'Missing monitor id' }));
+          return;
+        }
+        const checkRow = db.exec('SELECT id, source, name, config, enabled, team_id FROM checks WHERE id = ? AND team_id = ?', [checkId, teamId]);
+        if (!checkRow.length || checkRow[0].values.length === 0) {
+          res.writeHead(404);
+          res.end(JSON.stringify({ error: 'Monitor not found' }));
+          return;
+        }
+        const [cid, csource, cname, configStr, enabled, cteamId] = checkRow[0].values[0];
+        if (enabled !== 1) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'Monitor is disabled' }));
+          return;
+        }
+        let config: any;
+        try {
+          config = JSON.parse(configStr as string);
+        } catch {
+          res.writeHead(500);
+          res.end(JSON.stringify({ error: 'Invalid monitor config' }));
+          return;
+        }
+
+        let checkResult: any;
+        try {
+          checkResult = await runEndpointCheck(config as EndpointCheckConfig, {
+            resolver: defaultHostResolver,
+            policy: defaultTargetPolicy,
+          });
+        } catch (err: any) {
+          res.writeHead(500);
+          res.end(JSON.stringify({ error: 'Check execution failed', detail: err.message }));
+          return;
+        }
+
+        const resultId = uuidv4();
+        db.run(
+          'INSERT INTO check_results (id, check_id, status, summary, details, raw_data) VALUES (?, ?, ?, ?, ?, ?)',
+          [resultId, cid, checkResult.status === 'pass' ? 'pass' : 'fail', `${csource} check in ${checkResult.latencyMs ?? 0}ms`, JSON.stringify({ latencyMs: checkResult.latencyMs, errorType: checkResult.errorType, errorDetail: checkResult.errorDetail }), JSON.stringify(checkResult)]
+        );
+
+        const classification = classifyFailure(String(cid), {
+          statusCode: checkResult.statusCode,
+          errorMessage: checkResult.errorDetail,
+        });
+
+        const events: any[] = [];
+        for (const event of classification) {
+          const eventId = uuidv4();
+          db.run(
+            'INSERT INTO failure_events (id, check_id, failure_type, severity, title, description, raw_data, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [eventId, cid, event.failureType, event.severity, event.title, event.description, JSON.stringify(event.rawData), event.detectedAt]
+          );
+          events.push(event);
+          try {
+            await evaluateAndNotify(db, event.failureType, event.severity, event.title, event.description, event.detectedAt, String(cid), eventId).catch((err: any) => {
+              console.error(`[Alerting] Failed to send notification for event ${eventId}: ${err.message}`);
+            });
+          } catch {
+            // Notification failure does not fail the check run.
+          }
+        }
+
+        res.writeHead(200);
+        res.end(JSON.stringify({
+          checkId: cid,
+          status: checkResult.status,
+          statusCode: checkResult.statusCode,
+          latencyMs: checkResult.latencyMs,
+          errorType: checkResult.errorType,
+          errorDetail: checkResult.errorDetail,
+          failureEvents: events.length,
+          events: events.map((e) => ({ id: e.id, failureType: e.failureType, severity: e.severity, title: e.title })),
+        }));
         return;
       }
 
