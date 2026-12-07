@@ -218,10 +218,6 @@ async function createControlledUser(label) {
   }
 
   const userId = createResponse.body.id;
-  const passwordSet = await clerkRequest('PUT', `/users/${userId}/password`, { password });
-  log(`PUT set the controlled ${label} password -> HTTP ${passwordSet.status}`);
-  report.identity.controlledPasswordSetStatus = passwordSet.status;
-
   log(`Created controlled ${label}`);
   return { userId, email, password };
 }

@@ -980,7 +980,6 @@ async function run() {
     sessionTokenHasSid: Boolean(ownerSession.claims && ownerSession.claims.sid),
     sessionTokenHasSub: Boolean(ownerSession.claims && ownerSession.claims.sub),
     controlledUserCreateStatus: controlled.report.identity.controlledUserCreateStatus || null,
-    controlledPasswordSetStatus: controlled.report.identity.controlledPasswordSetStatus || null,
   };
 
   const identitiesWithTokens = [
