@@ -3,7 +3,7 @@ import { z } from 'zod';
 import superjson from 'superjson';
 import { Database } from 'sql.js';
 import { PlaybookEngine, createPlaybookEngine, PlaybookExecution, PlaybookDefinition, PlaybookStep } from '../playbook/engine';
-import { ApiAuthError, TeamRole, VerifiedTokenClaims, upsertUser, verifyAccessTokenAsync, extractBearerToken } from './auth';
+import { ApiAuthError, TeamRole, VerifiedTokenClaims, upsertUser, verifyAccessTokenAsync, extractBearerToken, qExecAsync } from './auth';
 import { IncomingMessage } from 'http';
 import * as crypto from 'crypto';
 
@@ -50,19 +50,17 @@ async function getUserFromTokenAsync(token: string | undefined, db: Database): P
   return buildUserInfo(db, claims);
 }
 
-function buildUserInfo(db: Database, claims: VerifiedTokenClaims): UserInfo {
-  const user = upsertUser(db, claims);
-  const result = db.exec(
-    `SELECT m.team_id, m.role FROM memberships m
+async function buildUserInfo(db: Database, claims: VerifiedTokenClaims): Promise<UserInfo> {
+  const user = await upsertUser(db, claims);
+  const result = await qExecAsync(db, `SELECT m.team_id, m.role FROM memberships m
      JOIN users u ON u.id = m.user_id
      WHERE u.clerk_user_id = ? AND m.team_id IS NOT NULL`,
-    [claims.sub]
-  );
+    [claims.sub]);
 
   const teamIds: string[] = [];
   const roles: Record<string, TeamRole> = {};
-  if (result.length > 0) {
-    for (const row of result[0].values as any[]) {
+  if (result.values && result.values.length > 0) {
+    for (const row of result.values as any[]) {
       const teamId = row[0] as string;
       teamIds.push(teamId);
       roles[teamId] = row[1] as TeamRole;

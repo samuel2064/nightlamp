@@ -35,7 +35,7 @@ import { nodeHTTPRequestHandler } from '@trpc/server/adapters/node-http';
 import { handleSSERequest } from './sse';
 import { createPlaybookEngine } from '../playbook/engine';
 import { appRouter, createTRPCContextFromNodeRequest } from './trpc';
-import { ApiAuthError, AuthContext, TeamRole, assertTeamMembership, authenticateRequestAsync, requireRole, extractBearerToken } from './auth';
+import { ApiAuthError, AuthContext, TeamRole, assertTeamMembership, authenticateRequestAsync, qExecAsync, requireRole, extractBearerToken } from './auth';
 import { tenantFilter, tenantOwnedFilter, rowBelongsToTenant, rowBelongsToScope, scopedTenantFilter, requireChannelOwnership } from './tenant';
 import { getBootId, describeActiveStorageMode, getDatabaseConfig, getSqliteDatabasePath, isPathOnPersistentMount, getPersistentMountPath, type PersistenceStatus } from '../db';
 import { getPersistenceControllerForDatabase } from '../db/persistence';
@@ -481,15 +481,16 @@ export function startApiServer(db: any, config: ApiConfig): http.Server {
         if (teamPathMatch) {
           const requestedTeamId = teamPathMatch[1];
           const teamSubPath = teamPathMatch[2] || '';
-          const teamExists = db.exec('SELECT id FROM teams WHERE id = ?', [requestedTeamId]);
-          if (teamExists.length === 0 || teamExists[0].values.length === 0) {
+          const teamExists = await qExecAsync(db, 'SELECT id FROM teams WHERE id = ?', [requestedTeamId]);
+          const teamRows = teamExists.values ?? [];
+          if (teamRows.length === 0) {
             res.writeHead(404);
             res.end(JSON.stringify({ error: 'Team not found' }));
             return;
           }
           let teamRole: TeamRole;
           try {
-            teamRole = assertTeamMembership(db, auth.userId, requestedTeamId);
+            teamRole = await assertTeamMembership(db, auth.userId, requestedTeamId);
           } catch (err: any) {
             if (err instanceof ApiAuthError) {
               res.writeHead(err.statusCode);
@@ -923,7 +924,7 @@ export function startApiServer(db: any, config: ApiConfig): http.Server {
         return;
       }
 
-      if (teamApi.handle(req, res, auth)) {
+      if (await teamApi.handle(req, res, auth)) {
         return;
       }
 

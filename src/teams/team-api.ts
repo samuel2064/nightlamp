@@ -2,14 +2,14 @@ import { Database } from 'sql.js';
 import { IncomingMessage, ServerResponse } from 'http';
 import { v4 as uuidv4 } from 'uuid';
 import crypto from 'crypto';
-import { ApiAuthError, AuthContext, TeamRole, assertTeamMembership } from '../api/auth';
+import { ApiAuthError, AuthContext, TeamRole, assertTeamMembership, qExecAsync } from '../api/auth';
 
 const TEAM_ADMIN_ROLES: TeamRole[] = ['owner', 'admin'];
 
 export class TeamApi {
   constructor(private db: Database) {}
 
-  handle(req: IncomingMessage, res: ServerResponse, auth?: AuthContext | null): boolean {
+  async handle(req: IncomingMessage, res: ServerResponse, auth?: AuthContext | null): Promise<boolean> {
     const parsedUrl = new URL(req.url || '/', `http://${req.headers.host}`);
     const path = parsedUrl.pathname;
 
@@ -84,7 +84,7 @@ export class TeamApi {
         return true;
       }
       if (subPath === '/accept') {
-        if (req.method === 'POST') { this.handleAcceptInvitation(req, token, res, auth); return true; }
+        if (req.method === 'POST') { void this.handleAcceptInvitation(req, token, res, auth); return true; }
         res.writeHead(405);
         res.end(JSON.stringify({ error: 'Method not allowed' }));
         return true;
@@ -94,18 +94,18 @@ export class TeamApi {
     return false;
   }
 
-  private resolveTeamRole(auth: AuthContext | null | undefined, teamId: string): TeamRole | null {
+  private async resolveTeamRole(auth: AuthContext | null | undefined, teamId: string): Promise<TeamRole | null> {
     if (!auth) return null;
     try {
-      return assertTeamMembership(this.db, auth.userId, teamId);
+      return await assertTeamMembership(this.db, auth.userId, teamId);
     } catch (err: any) {
       if (err instanceof ApiAuthError) return null;
       throw err;
     }
   }
 
-  private requireTeamAdmin(auth: AuthContext | null | undefined, teamId: string, res: ServerResponse): TeamRole | null {
-    const role = this.resolveTeamRole(auth, teamId);
+  private async requireTeamAdmin(auth: AuthContext | null | undefined, teamId: string, res: ServerResponse): Promise<TeamRole | null> {
+    const role = await this.resolveTeamRole(auth, teamId);
     if (!role || !TEAM_ADMIN_ROLES.includes(role)) {
       res.writeHead(403);
       res.end(JSON.stringify({ error: 'This operation requires elevated permissions', code: 'FORBIDDEN' }));
@@ -114,26 +114,29 @@ export class TeamApi {
     return role;
   }
 
-  private isTeamOwner(auth: AuthContext | null | undefined, teamId: string): boolean {
-    const owner = this.db.exec('SELECT owner_id FROM teams WHERE id = ?', [teamId]);
-    if (owner.length === 0 || owner[0].values.length === 0) return false;
-    return owner[0].values[0][0] === auth?.userId;
+  private static firstResult(result: any): any {
+    return Array.isArray(result) ? result[0] : result;
   }
 
-  private handleListTeams(res: ServerResponse, auth?: AuthContext | null): void {
+  private isTeamOwner(auth: AuthContext | null | undefined, teamId: string): boolean {
+    const owner = TeamApi.firstResult(this.db.exec('SELECT owner_id FROM teams WHERE id = ?', [teamId]));
+    if (!owner || owner.values.length === 0) return false;
+    return owner.values[0][0] === auth?.userId;
+  }
+
+  private async handleListTeams(res: ServerResponse, auth?: AuthContext | null): Promise<void> {
     const result = auth
-      ? this.db.exec(
+      ? await qExecAsync(this.db,
         `SELECT DISTINCT t.id, t.name, t.slug, t.owner_id, t.plan, t.created_at
          FROM teams t
          LEFT JOIN memberships m ON m.team_id = t.id AND m.user_id = ?
          WHERE t.owner_id = ? OR m.team_id IS NOT NULL
          ORDER BY t.created_at DESC`,
-        [auth.userId, auth.userId]
-      )
-      : this.db.exec(
-        'SELECT id, name, slug, owner_id, plan, created_at FROM teams ORDER BY created_at DESC'
-      );
-    const teams = result.length > 0 ? result[0].values.map((row: any) => ({
+        [auth.userId, auth.userId])
+      : await qExecAsync(this.db,
+        'SELECT id, name, slug, owner_id, plan, created_at FROM teams ORDER BY created_at DESC');
+    const rows = TeamApi.firstResult(result);
+    const teams = rows && rows.values ? rows.values.map((row: any) => ({
       id: row[0],
       name: row[1],
       slug: row[2],
@@ -144,6 +147,14 @@ export class TeamApi {
     res.end(JSON.stringify({ teams, count: teams.length }));
   }
 
+  private async executeAtomic(statements: { sql: string; args: any[] }[]): Promise<void> {
+    // Genuine libSQL batch transaction: all statements execute in a single
+    // client.batch() call over the Hrana protocol. If any statement fails,
+    // libSQL rolls back the entire batch automatically.
+    const client = (this.db as any).getClient();
+    await client.batch(statements, 'write');
+  }
+
   private handleCreateTeam(req: IncomingMessage, res: ServerResponse, auth?: AuthContext | null): void {
     if (!auth) {
       res.writeHead(401);
@@ -152,7 +163,7 @@ export class TeamApi {
     }
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
         const { name, slug, ownerId: requestedOwnerId, plan } = JSON.parse(body);
         if (!name || !slug) {
@@ -167,29 +178,21 @@ export class TeamApi {
         }
         const ownerId = auth.userId;
         const id = uuidv4();
-        this.db.exec('BEGIN TRANSACTION');
-        try {
-          this.db.run(
-            'INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, ?)',
-            [id, name, slug, ownerId, plan || 'free']
-          );
 
-          const workspaceId = uuidv4();
-          this.db.run(
-            'INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)',
-            [workspaceId, id]
-          );
-
-          const membershipId = uuidv4();
-          this.db.run(
-            'INSERT INTO memberships (id, team_id, user_id, role) VALUES (?, ?, ?, ?)',
-            [membershipId, id, ownerId, 'owner']
-          );
-          this.db.exec('COMMIT');
-        } catch (err: any) {
-          this.db.exec('ROLLBACK');
-          throw err;
-        }
+        await this.executeAtomic([
+          {
+            sql: 'INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, ?)',
+            args: [id, name, slug, ownerId, plan || 'free'],
+          },
+          {
+            sql: 'INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)',
+            args: [uuidv4(), id],
+          },
+          {
+            sql: 'INSERT INTO memberships (id, team_id, user_id, role) VALUES (?, ?, ?, ?)',
+            args: [uuidv4(), id, ownerId, 'owner'],
+          },
+        ]);
 
         res.end(JSON.stringify({ success: true, id, name, slug, ownerId, plan: plan || 'free' }));
       } catch (err: any) {
@@ -204,17 +207,18 @@ export class TeamApi {
     });
   }
 
-  private handleGetTeam(teamId: string, res: ServerResponse): void {
-    const result = this.db.exec(
+  private async handleGetTeam(teamId: string, res: ServerResponse): Promise<void> {
+    const result = await qExecAsync(this.db,
       'SELECT id, name, slug, owner_id, plan, created_at FROM teams WHERE id = ?',
       [teamId]
     );
-    if (result.length === 0 || result[0].values.length === 0) {
+    const rows = TeamApi.firstResult(result);
+    if (!rows || rows.values.length === 0) {
       res.writeHead(404);
       res.end(JSON.stringify({ error: 'Team not found' }));
       return;
     }
-    const row = result[0].values[0];
+    const row = rows.values[0];
     res.end(JSON.stringify({
       team: {
         id: row[0],
@@ -230,9 +234,9 @@ export class TeamApi {
   private handleUpdateTeam(req: IncomingMessage, teamId: string, res: ServerResponse, auth?: AuthContext | null): void {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
-        if (!this.requireTeamAdmin(auth, teamId, res)) return;
+        if (!(await this.requireTeamAdmin(auth, teamId, res))) return;
         const { name, slug, plan } = JSON.parse(body);
         const updates: string[] = [];
         const params: any[] = [];
@@ -258,21 +262,22 @@ export class TeamApi {
     });
   }
 
-  private handleDeleteTeam(teamId: string, res: ServerResponse, auth?: AuthContext | null): void {
-    if (!this.requireTeamAdmin(auth, teamId, res)) return;
-    this.db.run('DELETE FROM memberships WHERE team_id = ?', [teamId]);
-    this.db.run('DELETE FROM invitations WHERE team_id = ?', [teamId]);
-    this.db.run('DELETE FROM team_workspaces WHERE team_id = ?', [teamId]);
-    this.db.run('DELETE FROM teams WHERE id = ?', [teamId]);
+  private async handleDeleteTeam(teamId: string, res: ServerResponse, auth?: AuthContext | null): Promise<void> {
+    if (!(await this.requireTeamAdmin(auth, teamId, res))) return;
+    await this.db.run('DELETE FROM memberships WHERE team_id = ?', [teamId]);
+    await this.db.run('DELETE FROM invitations WHERE team_id = ?', [teamId]);
+    await this.db.run('DELETE FROM team_workspaces WHERE team_id = ?', [teamId]);
+    await this.db.run('DELETE FROM teams WHERE id = ?', [teamId]);
     res.end(JSON.stringify({ success: true }));
   }
 
-  private handleListMembers(teamId: string, res: ServerResponse): void {
-    const result = this.db.exec(
+  private async handleListMembers(teamId: string, res: ServerResponse): Promise<void> {
+    const result = await qExecAsync(this.db,
       'SELECT id, team_id, user_id, role, invited_at FROM memberships WHERE team_id = ? ORDER BY invited_at ASC',
       [teamId]
     );
-    const members = result.length > 0 ? result[0].values.map((row: any) => ({
+    const rows = TeamApi.firstResult(result);
+    const members = rows && rows.values ? rows.values.map((row: any) => ({
       id: row[0],
       teamId: row[1],
       userId: row[2],
@@ -285,9 +290,9 @@ export class TeamApi {
   private handleAddMember(req: IncomingMessage, teamId: string, res: ServerResponse, auth?: AuthContext | null): void {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
-        if (!this.requireTeamAdmin(auth, teamId, res)) return;
+        if (!(await this.requireTeamAdmin(auth, teamId, res))) return;
         const { userId, email, role } = JSON.parse(body);
         if (!userId && !email) {
           res.writeHead(400);
@@ -305,20 +310,20 @@ export class TeamApi {
           res.end(JSON.stringify({ error: 'Only the team owner can grant the owner role', code: 'FORBIDDEN' }));
           return;
         }
-        const teamExists = this.db.exec('SELECT id FROM teams WHERE id = ?', [teamId]);
+        const teamExists = await qExecAsync(this.db, 'SELECT id FROM teams WHERE id = ?', [teamId]);
         if (teamExists.length === 0 || teamExists[0].values.length === 0) {
           res.writeHead(404);
           res.end(JSON.stringify({ error: 'Team not found' }));
           return;
         }
-        const resolvedUserId = this.resolveExistingUser(userId, email);
+        const resolvedUserId = await this.resolveExistingUserAsync(userId, email);
         if (!resolvedUserId) {
           res.writeHead(404);
           res.end(JSON.stringify({ error: 'No account exists for that user', code: 'USER_NOT_FOUND' }));
           return;
         }
         const id = uuidv4();
-        this.db.run(
+        await this.db.run(
           'INSERT INTO memberships (id, team_id, user_id, role) VALUES (?, ?, ?, ?)',
           [id, teamId, resolvedUserId, memberRole]
         );
@@ -345,6 +350,22 @@ export class TeamApi {
     }
     const normalizedEmail = String(email).trim().toLowerCase();
     const byEmail = this.db.exec('SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
+    if (byEmail.length > 0 && byEmail[0].values.length > 0) {
+      return byEmail[0].values[0][0] as string;
+    }
+    return null;
+  }
+
+  private async resolveExistingUserAsync(userId?: string, email?: string): Promise<string | null> {
+    if (userId) {
+      const byId = await qExecAsync(this.db, 'SELECT id FROM users WHERE id = ?', [userId]);
+      if (byId.length > 0 && byId[0].values.length > 0) {
+        return byId[0].values[0][0] as string;
+      }
+      if (!email) return null;
+    }
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const byEmail = await qExecAsync(this.db, 'SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
     if (byEmail.length > 0 && byEmail[0].values.length > 0) {
       return byEmail[0].values[0][0] as string;
     }
@@ -415,20 +436,21 @@ export class TeamApi {
     res.end(JSON.stringify({ success: true }));
   }
 
-  private handleGetWorkspace(teamId: string, res: ServerResponse): void {
-    const result = this.db.exec(
+  private async handleGetWorkspace(teamId: string, res: ServerResponse): Promise<void> {
+    const result = await qExecAsync(this.db,
       'SELECT id, team_id, monitors, playbooks, alerts, settings, created_at, updated_at FROM team_workspaces WHERE team_id = ?',
       [teamId]
     );
-    if (result.length === 0 || result[0].values.length === 0) {
+    const rows = TeamApi.firstResult(result);
+    if (!rows || rows.values.length === 0) {
       const wId = uuidv4();
-      this.db.run('INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)', [wId, teamId]);
+      await this.db.run('INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)', [wId, teamId]);
       res.end(JSON.stringify({
         workspace: { id: wId, teamId, monitors: [], playbooks: [], alerts: [], settings: {}, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
       }));
       return;
     }
-    const row = result[0].values[0];
+    const row = rows.values[0];
     res.end(JSON.stringify({
       workspace: {
         id: row[0],
@@ -518,18 +540,19 @@ export class TeamApi {
     });
   }
 
-  private handleGetInvitation(token: string, res: ServerResponse): void {
-    const result = this.db.exec(
+  private async handleGetInvitation(token: string, res: ServerResponse): Promise<void> {
+    const result = await qExecAsync(this.db,
       `SELECT i.id, i.team_id, i.email, i.role, i.token, i.expires_at, t.name as team_name
        FROM invitations i JOIN teams t ON i.team_id = t.id WHERE i.token = ?`,
       [token]
     );
-    if (result.length === 0 || result[0].values.length === 0) {
+    const rows = TeamApi.firstResult(result);
+    if (!rows || rows.values.length === 0) {
       res.writeHead(404);
       res.end(JSON.stringify({ error: 'Invitation not found' }));
       return;
     }
-    const row = result[0].values[0];
+    const row = rows.values[0];
     const expiresAt = row[5] as string;
     if (new Date(expiresAt) < new Date()) {
       res.writeHead(410);
@@ -541,22 +564,23 @@ export class TeamApi {
     }));
   }
 
-  private handleAcceptInvitation(req: IncomingMessage, token: string, res: ServerResponse, auth?: AuthContext | null): void {
+  private async handleAcceptInvitation(req: IncomingMessage, token: string, res: ServerResponse, auth?: AuthContext | null): Promise<void> {
     if (!auth) {
       res.writeHead(401);
       res.end(JSON.stringify({ error: 'Authentication required' }));
       return;
     }
-    const result = this.db.exec(
+    const result = await qExecAsync(this.db,
       'SELECT id, team_id, email, role, expires_at FROM invitations WHERE token = ?',
       [token]
     );
-    if (result.length === 0 || result[0].values.length === 0) {
+    const rows = TeamApi.firstResult(result);
+    if (!rows || rows.values.length === 0) {
       res.writeHead(404);
       res.end(JSON.stringify({ error: 'Invitation not found' }));
       return;
     }
-    const row = result[0].values[0];
+    const row = rows.values[0];
     const invitationId = row[0] as string;
     const teamId = row[1] as string;
     const invitedEmail = String(row[2] as string).trim().toLowerCase();
@@ -569,9 +593,10 @@ export class TeamApi {
       return;
     }
 
-    const account = this.db.exec('SELECT email FROM users WHERE id = ?', [auth.userId]);
-    const accountEmail = account.length > 0 && account[0].values.length > 0
-      ? String(account[0].values[0][0]).trim().toLowerCase()
+    const account = await qExecAsync(this.db, 'SELECT email FROM users WHERE id = ?', [auth.userId]);
+    const accountRows = TeamApi.firstResult(account);
+    const accountEmail = accountRows && accountRows.values && accountRows.values.length > 0
+      ? String(accountRows.values[0][0]).trim().toLowerCase()
       : '';
     const bothLookLikeEmails = accountEmail.includes('@') && invitedEmail.includes('@');
     if (bothLookLikeEmails && accountEmail !== invitedEmail) {
@@ -581,18 +606,16 @@ export class TeamApi {
     }
 
     const membershipId = uuidv4();
-    this.db.exec('BEGIN TRANSACTION');
-    try {
-      this.db.run(
-        'INSERT INTO memberships (id, team_id, user_id, role) VALUES (?, ?, ?, ?)',
-        [membershipId, teamId, auth.userId, role]
-      );
-      this.db.run('DELETE FROM invitations WHERE id = ?', [invitationId]);
-      this.db.exec('COMMIT');
-    } catch (err: any) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    await this.executeAtomic([
+      {
+        sql: 'INSERT INTO memberships (id, team_id, user_id, role) VALUES (?, ?, ?, ?)',
+        args: [membershipId, teamId, auth.userId, role],
+      },
+      {
+        sql: 'DELETE FROM invitations WHERE id = ?',
+        args: [invitationId],
+      },
+    ]);
 
     res.end(JSON.stringify({ success: true, teamId, userId: auth.userId, role }));
   }

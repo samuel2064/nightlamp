@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import { IncomingHttpHeaders, IncomingMessage } from 'http';
 import { Database } from 'sql.js';
 import { v4 as uuidv4 } from 'uuid';
+import { isProduction } from '../db';
 
 export type TeamRole = 'owner' | 'admin' | 'member';
 
@@ -94,6 +95,14 @@ function getVerificationConfig(): JwtVerificationConfig {
   const issuer = process.env.CLERK_JWT_ISSUER?.trim() || undefined;
   if (!secret && !publicKey && !issuer) {
     throw new ApiAuthError('Authentication is not configured', 503, 'AUTH_NOT_CONFIGURED');
+  }
+  // HS256 test authentication must never be enabled in production.
+  if (secret && isProduction()) {
+    throw new ApiAuthError(
+      'HS256 Clerk authentication is disabled in production. Use RS256 with CLERK_JWT_PUBLIC_KEY instead.',
+      503,
+      'AUTH_NOT_CONFIGURED'
+    );
   }
   return {
     secret: secret || undefined,
@@ -307,37 +316,53 @@ export function extractBearerToken(headers: IncomingHttpHeaders): string | null 
   return token || null;
 }
 
-export function upsertUser(db: Database, claims: VerifiedTokenClaims): { id: string; email: string } {
-  const existing = db.exec(
-    'SELECT id, email FROM users WHERE clerk_user_id = ?',
-    [claims.sub],
-  );
-  if (existing.length > 0 && existing[0].values.length > 0) {
-    const id = existing[0].values[0][0] as string;
-    const email = claims.email || existing[0].values[0][1] as string;
+export async function upsertUser(db: Database, claims: VerifiedTokenClaims): Promise<{ id: string; email: string }> {
+  const existing = await qExecAsync(db, 'SELECT id, email FROM users WHERE clerk_user_id = ?', [claims.sub]);
+  const existingRows = existing.values ?? [];
+  if (existingRows.length > 0) {
+    const id = existingRows[0][0] as string;
+    const email = claims.email || existingRows[0][1] as string;
     if (claims.email) {
-      db.run('UPDATE users SET email = ?, updated_at = datetime(\'now\') WHERE id = ?', [claims.email, id]);
+      await qRun(db, 'UPDATE users SET email = ?, updated_at = datetime(\'now\') WHERE id = ?', [claims.email, id]);
     }
     return { id, email };
   }
 
   const id = uuidv4();
   const email = claims.email || `${claims.sub}@clerk.local`;
-  db.run(
-    'INSERT INTO users (id, clerk_user_id, email, name) VALUES (?, ?, ?, ?)',
-    [id, claims.sub, email, claims.name || null],
-  );
+  await qRun(db, 'INSERT INTO users (id, clerk_user_id, email, name) VALUES (?, ?, ?, ?)',
+    [id, claims.sub, email, claims.name || null]);
   return { id, email };
 }
 
-function buildAuthContext(db: Database, claims: VerifiedTokenClaims, token: string, req: IncomingMessage): AuthContext {
-  const user = upsertUser(db, claims);
-  const memberships = db.exec(
-    'SELECT team_id, role FROM memberships WHERE user_id = ? ORDER BY team_id',
-    [user.id],
-  );
-  const available = memberships.length > 0
-    ? memberships[0].values.map((row: any) => ({ teamId: row[0] as string, role: row[1] as TeamRole }))
+export function qExec(db: Database, sql: string, args?: any[]): any {
+  const result = db.exec(sql, args);
+  if (result instanceof Promise) {
+    throw new Error('qExec used without await on async db.exec');
+  }
+  return result;
+}
+
+export async function qExecAsync(db: Database, sql: string, args?: any[]): Promise<any> {
+  const result = db.exec(sql, args);
+  if (result instanceof Promise) {
+    return await result;
+  }
+  return result;
+}
+
+export async function qRun(db: Database, sql: string, args?: any[]): Promise<void> {
+  const result = db.run(sql, args);
+  if (result instanceof Promise) {
+    await result;
+  }
+}
+
+async function buildAuthContext(db: Database, claims: VerifiedTokenClaims, token: string, req: IncomingMessage): Promise<AuthContext> {
+  const user = await upsertUser(db, claims);
+  const memberships = await qExecAsync(db, 'SELECT team_id, role FROM memberships WHERE user_id = ? ORDER BY team_id', [user.id]);
+  const available = memberships.values && memberships.values.length > 0
+    ? memberships.values.map((row: any) => ({ teamId: row[0] as string, role: row[1] as TeamRole }))
     : [];
 
   const requestedTeam = claims.orgId || (() => {
@@ -347,16 +372,16 @@ function buildAuthContext(db: Database, claims: VerifiedTokenClaims, token: stri
   })();
 
   let membership = requestedTeam
-    ? available.find((entry) => entry.teamId === requestedTeam)
+    ? available.find((entry: any) => entry.teamId === requestedTeam)
     : available.length > 0
       ? available[0]
       : undefined;
 
   if (requestedTeam && !membership) {
-    const team = db.exec('SELECT id FROM teams WHERE id = ? OR slug = ?', [requestedTeam, requestedTeam]);
-    if (team.length > 0 && team[0].values.length > 0) {
-      const teamId = team[0].values[0][0] as string;
-      membership = available.find((entry) => entry.teamId === teamId);
+    const team = await qExecAsync(db, 'SELECT id FROM teams WHERE id = ? OR slug = ?', [requestedTeam, requestedTeam]);
+    if (team.values && team.values.length > 0) {
+      const teamId = team.values[0][0] as string;
+      membership = available.find((entry: any) => entry.teamId === teamId);
     }
   }
 
@@ -383,24 +408,18 @@ export async function authenticateRequestAsync(db: Database, req: IncomingMessag
   return buildAuthContext(db, claims, token, req);
 }
 
-export function getTeamRole(db: Database, userId: string, teamId: string): TeamRole | null {
-  const result = db.exec(
-    'SELECT role FROM memberships WHERE user_id = ? AND team_id = ?',
-    [userId, teamId],
-  );
-  if (result.length === 0 || result[0].values.length === 0) return null;
-  return result[0].values[0][0] as TeamRole;
+export async function getTeamRole(db: Database, userId: string, teamId: string): Promise<TeamRole | null> {
+  const result = await qExecAsync(db, 'SELECT role FROM memberships WHERE user_id = ? AND team_id = ?', [userId, teamId]);
+  if (!result.values || result.values.length === 0) return null;
+  return result.values[0][0] as TeamRole;
 }
 
-export function assertTeamMembership(db: Database, userId: string, teamId: string): TeamRole {
-  const role = getTeamRole(db, userId, teamId);
+export async function assertTeamMembership(db: Database, userId: string, teamId: string): Promise<TeamRole> {
+  const role = await getTeamRole(db, userId, teamId);
   if (role) return role;
 
-  const owned = db.exec(
-    'SELECT id FROM teams WHERE id = ? AND owner_id = ?',
-    [teamId, userId],
-  );
-  if (owned.length > 0 && owned[0].values.length > 0) return 'owner';
+  const owned = await qExecAsync(db, 'SELECT id FROM teams WHERE id = ? AND owner_id = ?', [teamId, userId]);
+  if (owned.values && owned.values.length > 0) return 'owner';
 
   throw new ApiAuthError('Access to this organization is forbidden', 403, 'FORBIDDEN');
 }
