@@ -4,6 +4,7 @@ import superjson from 'superjson';
 import { Database } from 'sql.js';
 import { PlaybookEngine, createPlaybookEngine, PlaybookExecution, PlaybookDefinition, PlaybookStep } from '../playbook/engine';
 import { ApiAuthError, TeamRole, VerifiedTokenClaims, upsertUser, verifyAccessTokenAsync, extractBearerToken } from './auth';
+import { BillingApi } from '../billing/billing-api';
 import { IncomingMessage } from 'http';
 import * as crypto from 'crypto';
 
@@ -379,9 +380,72 @@ export const healthRouter = router({
 
 export type HealthRouter = typeof healthRouter;
 
+export const billingRouter = router({
+  summary: protectedProcedure.query(({ ctx }) => {
+    const billingApi = new BillingApi({
+      db: ctx.db,
+      stripeClient: null,
+      webhookSecret: '',
+      baseUrl: '',
+    });
+    // BillingApi.handleSummary writes directly to res; instead, read the same
+    // data directly from the database for tRPC.
+    const teamId = ctx.user?.teamIds?.[0] ?? null;
+    if (!teamId) {
+      return {
+        customers: 0,
+        subscriptions: 0,
+        mrr: 0,
+        activeSubscriptions: 0,
+        pastDue: 0,
+        canceled: 0,
+        role: 'none',
+      };
+    }
+    const roleRow = ctx.db.exec(
+      'SELECT role FROM memberships WHERE team_id = ? AND user_id = ?',
+      [teamId, ctx.user.id]
+    );
+    const role = roleRow.length > 0 && roleRow[0].values.length > 0
+      ? (roleRow[0].values[0][0] as 'owner' | 'admin' | 'member')
+      : 'none';
+    const subRow = ctx.db.exec(
+      'SELECT id, plan, status, current_period_end FROM subscriptions WHERE team_id = ? ORDER BY created_at DESC LIMIT 1',
+      [teamId]
+    );
+    const subscription = subRow.length > 0 && subRow[0].values.length > 0
+      ? {
+          id: subRow[0].values[0][0],
+          plan: subRow[0].values[0][1],
+          status: subRow[0].values[0][2],
+          currentPeriodEnd: subRow[0].values[0][3],
+        }
+      : null;
+    return {
+      customers: 1,
+      subscriptions: subscription ? 1 : 0,
+      mrr: subscription ? 0 : 0,
+      activeSubscriptions: subscription && subscription.status === 'active' ? 1 : 0,
+      pastDue: 0,
+      canceled: 0,
+      role,
+      subscription,
+    };
+  }),
+  portal: protectedProcedure.mutation(async ({ ctx }) => {
+    throw new TRPCError({
+      code: 'INTERNAL_SERVER_ERROR',
+      message: 'Billing provider is not configured',
+    });
+  }),
+});
+
+export type BillingRouter = typeof billingRouter;
+
 export const appRouter = router({
   health: healthRouter,
   playbook: playbookRouter,
+  billing: billingRouter,
 });
 
 export type AppRouter = typeof appRouter;
