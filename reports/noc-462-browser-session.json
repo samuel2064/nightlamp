@@ -1,15 +1,15 @@
 {
-  "generatedAt": "2026-12-07T08:13:46.693Z",
+  "generatedAt": "2026-12-07T08:21:08.476Z",
   "frontendUrl": "https://nightlamp-frontend.onrender.com",
   "backendUrl": "https://nightlamp-api.onrender.com",
-  "runId": "47778391336",
+  "runId": "47779493228",
   "spike": {
     "status": "failed",
     "stage": "browser-session",
     "detail": "the serving frontend did not accept a controlled Clerk session in the browser",
     "strategy": null,
-    "navigationStatus": null,
-    "finalPath": null,
+    "navigationStatus": 200,
+    "finalPath": "/sign-in",
     "tokenObtained": false,
     "attempts": [
       {
@@ -21,6 +21,7 @@
         "finalQueryKeys": [
           "redirect_url"
         ],
+        "navigationError": null,
         "tokenObtained": false,
         "reason": "the Clerk client reports no session",
         "signInPageStatus": 200,
@@ -48,7 +49,7 @@
         "serverRenderedProtectedRoute": false,
         "clerkFailures": [
           {
-            "path": "/v1/client/sign_ins/sia_3N8ajKRmyuU6XcC5el6oK3Qsrf5/attempt_second_factor",
+            "path": "/v1/client/sign_ins/sia_3N8bYPXlDu7X7j75P4RQtqv5iCP/attempt_second_factor",
             "status": 422,
             "codes": [
               "form_param_nil"
@@ -59,8 +60,6 @@
         "apiFailures": [],
         "trpcErrorCodes": [],
         "consoleErrors": [
-          "Failed to load resource",
-          "Failed to load resource",
           "Failed to load resource",
           "Failed to load resource"
         ],
@@ -82,6 +81,7 @@
         "finalQueryKeys": [
           "redirect_url"
         ],
+        "navigationError": null,
         "tokenObtained": false,
         "reason": "the Clerk client reports no session",
         "signInPageStatus": 200,
@@ -126,6 +126,7 @@
         "finalQueryKeys": [
           "redirect_url"
         ],
+        "navigationError": null,
         "tokenObtained": false,
         "reason": "the Clerk client reports no session",
         "signInPageStatus": 200,
@@ -166,12 +167,15 @@
       {
         "strategy": "bearer-header",
         "signedIn": false,
-        "navigationStatus": null,
-        "finalPath": null,
-        "finalHost": null,
-        "finalQueryKeys": [],
+        "navigationStatus": 200,
+        "finalPath": "/sign-in",
+        "finalHost": "nightlamp-frontend.onrender.com",
+        "finalQueryKeys": [
+          "redirect_url"
+        ],
+        "navigationError": null,
         "tokenObtained": false,
-        "reason": "context.setExtraHTTPHeaders is not a function",
+        "reason": "the Clerk client is not present on the page",
         "signInPageStatus": 200,
         "clerkClientPresent": true,
         "cookieNamesObserved": [
@@ -182,16 +186,30 @@
           "__client_uat_Lmqpel8T",
           "_cfuvid"
         ],
-        "cookieNamesAfter": [],
+        "cookieNamesAfter": [
+          "__cf_bm",
+          "__clerk_db_jwt",
+          "__clerk_db_jwt_Lmqpel8T",
+          "__client_uat",
+          "__client_uat_Lmqpel8T",
+          "_cfuvid"
+        ],
         "cookieNamesSet": [],
         "suffixDiscovered": true,
         "sessionCookieClearedByServer": null,
-        "extraHeaderUsed": null,
-        "serverRenderedProtectedRoute": null,
+        "extraHeaderUsed": "authorization-bearer",
+        "serverRenderedProtectedRoute": false,
         "clerkFailures": [],
         "apiFailures": [],
         "trpcErrorCodes": [],
-        "consoleErrors": [],
+        "consoleErrors": [
+          "Access to script at 'https",
+          "Failed to load resource",
+          "Access to script at 'https",
+          "Failed to load resource",
+          "Access to script at 'https",
+          "Failed to load resource"
+        ],
         "signIn": null
       }
     ]
@@ -232,6 +250,7 @@
           "finalQueryKeys": [
             "redirect_url"
           ],
+          "navigationError": null,
           "tokenObtained": false,
           "reason": "the Clerk client reports no session",
           "signInPageStatus": 200,
@@ -259,7 +278,7 @@
           "serverRenderedProtectedRoute": false,
           "clerkFailures": [
             {
-              "path": "/v1/client/sign_ins/sia_3N8ajKRmyuU6XcC5el6oK3Qsrf5/attempt_second_factor",
+              "path": "/v1/client/sign_ins/sia_3N8bYPXlDu7X7j75P4RQtqv5iCP/attempt_second_factor",
               "status": 422,
               "codes": [
                 "form_param_nil"
@@ -270,8 +289,6 @@
           "apiFailures": [],
           "trpcErrorCodes": [],
           "consoleErrors": [
-            "Failed to load resource",
-            "Failed to load resource",
             "Failed to load resource",
             "Failed to load resource"
           ],
@@ -293,6 +310,7 @@
           "finalQueryKeys": [
             "redirect_url"
           ],
+          "navigationError": null,
           "tokenObtained": false,
           "reason": "the Clerk client reports no session",
           "signInPageStatus": 200,
@@ -337,6 +355,7 @@
           "finalQueryKeys": [
             "redirect_url"
           ],
+          "navigationError": null,
           "tokenObtained": false,
           "reason": "the Clerk client reports no session",
           "signInPageStatus": 200,
@@ -377,12 +396,15 @@
         {
           "strategy": "bearer-header",
           "signedIn": false,
-          "navigationStatus": null,
-          "finalPath": null,
-          "finalHost": null,
-          "finalQueryKeys": [],
+          "navigationStatus": 200,
+          "finalPath": "/sign-in",
+          "finalHost": "nightlamp-frontend.onrender.com",
+          "finalQueryKeys": [
+            "redirect_url"
+          ],
+          "navigationError": null,
           "tokenObtained": false,
-          "reason": "context.setExtraHTTPHeaders is not a function",
+          "reason": "the Clerk client is not present on the page",
           "signInPageStatus": 200,
           "clerkClientPresent": true,
           "cookieNamesObserved": [
@@ -393,16 +415,30 @@
             "__client_uat_Lmqpel8T",
             "_cfuvid"
           ],
-          "cookieNamesAfter": [],
+          "cookieNamesAfter": [
+            "__cf_bm",
+            "__clerk_db_jwt",
+            "__clerk_db_jwt_Lmqpel8T",
+            "__client_uat",
+            "__client_uat_Lmqpel8T",
+            "_cfuvid"
+          ],
           "cookieNamesSet": [],
           "suffixDiscovered": true,
           "sessionCookieClearedByServer": null,
-          "extraHeaderUsed": null,
-          "serverRenderedProtectedRoute": null,
+          "extraHeaderUsed": "authorization-bearer",
+          "serverRenderedProtectedRoute": false,
           "clerkFailures": [],
           "apiFailures": [],
           "trpcErrorCodes": [],
-          "consoleErrors": [],
+          "consoleErrors": [
+            "Access to script at 'https",
+            "Failed to load resource",
+            "Access to script at 'https",
+            "Failed to load resource",
+            "Access to script at 'https",
+            "Failed to load resource"
+          ],
           "signIn": null
         }
       ],
@@ -438,12 +474,10 @@
     "complete": true
   },
   "diagnostics": [
-    "the frontend answered 503 on attempt 1 (cold start), retrying",
-    "the frontend answered 503 on attempt 2 (cold start), retrying",
     "the owner principal tried browser-password-sign-in: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie-refreshed-client-uat: signed in no (the Clerk client reports no session)",
-    "the owner principal tried bearer-header: signed in no (context.setExtraHTTPHeaders is not a function)",
+    "the owner principal tried bearer-header: signed in no (the Clerk client is not present on the page)",
     "FAILURE spike: the owner principal stayed signed out after 4 strategies",
     "FAILURE spike: the serving frontend did not accept a controlled Clerk session in the browser"
   ],
