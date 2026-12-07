@@ -105,6 +105,22 @@ Before any production deployment, the owner must:
 - Turso Free: 100 databases max per organization
 - No SLA on free tiers — suitable for beta, not production commitments
 
+## Data Residency and GDPR (Mandatory Review)
+
+Turso databases are provisioned in a specific cloud region. If your `TURSO_DATABASE_URL`
+indicates a US West region (or any non-EU region), storing real European customer
+personal data on that database may violate GDPR data residency requirements.
+
+Before storing any European customer data:
+
+1. Check the region of your Turso database: `turso db show nightlamp-staging`
+2. If the region is outside the EU/EEA, do **not** store real European customer PII
+3. Use synthetic data only until a EU-region database is available
+4. Document the data residency decision in your compliance records
+5. Consider upgrading to a paid Turso plan that supports EU-region databases if
+   European customer data must be stored
+
+
 ## Upgrade Path
 
 When paid infrastructure is justified:
