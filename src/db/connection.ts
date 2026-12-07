@@ -2,17 +2,20 @@ import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import { Pool, PoolClient } from 'pg';
 import * as fs from 'fs';
 import * as path from 'path';
+import { TursoAdapter } from './turso-adapter';
 
-export type StorageMode = 'sqlite' | 'postgres';
+export type StorageMode = 'sqlite' | 'postgres' | 'turso';
 
 export interface DatabaseConfig {
   mode: StorageMode;
   sqlitePath?: string;
   databaseUrl?: string;
+  tursoUrl?: string;
+  tursoAuthToken?: string;
 }
 
 export interface DatabaseConnection {
-  db: SqlJsDatabase | PostgresAdapter;
+  db: SqlJsDatabase | PostgresAdapter | TursoAdapter;
   mode: StorageMode;
   close(): Promise<void>;
   persist(): Promise<void>;
@@ -47,7 +50,26 @@ export async function createConnection(config: DatabaseConfig): Promise<Database
   if (config.mode === 'postgres') {
     return createPostgresConnection(config.databaseUrl!);
   }
+  if (config.mode === 'turso') {
+    return createTursoConnection(config.tursoUrl!, config.tursoAuthToken);
+  }
   return createSqliteConnection(config.sqlitePath!);
+}
+
+async function createTursoConnection(tursoUrl: string, tursoAuthToken?: string): Promise<DatabaseConnection> {
+  const adapter = await TursoAdapter.create({ url: tursoUrl, authToken: tursoAuthToken });
+
+  return {
+    db: adapter,
+    mode: 'turso',
+    async close() {
+      await adapter.close();
+    },
+    async persist() {
+      // No-op for Turso: writes are committed to the remote database immediately.
+      // Local file mode persists via libSQL's own checkpoint mechanism.
+    },
+  };
 }
 
 async function createSqliteConnection(dbPath: string): Promise<DatabaseConnection> {
