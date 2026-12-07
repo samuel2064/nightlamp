@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-07T06:50:50.827Z",
+  "generatedAt": "2026-12-07T06:58:15.527Z",
   "frontendUrl": "https://nightlamp-frontend.onrender.com",
   "backendUrl": "https://nightlamp-api.onrender.com",
-  "runId": "47766983858",
+  "runId": "47767991149",
   "spike": {
     "status": "failed",
     "stage": "browser-session",
@@ -12,6 +12,56 @@
     "finalPath": "/sign-in",
     "tokenObtained": false,
     "attempts": [
+      {
+        "strategy": "browser-password-sign-in",
+        "signedIn": false,
+        "navigationStatus": 200,
+        "finalPath": "/sign-in",
+        "finalHost": "nightlamp-frontend.onrender.com",
+        "finalQueryKeys": [
+          "redirect_url"
+        ],
+        "tokenObtained": false,
+        "reason": "the Clerk client reports no session",
+        "signInPageStatus": 200,
+        "clerkClientPresent": true,
+        "cookieNamesObserved": [
+          "__cf_bm",
+          "__clerk_db_jwt",
+          "__clerk_db_jwt_Lmqpel8T",
+          "__client_uat",
+          "__client_uat_Lmqpel8T",
+          "_cfuvid"
+        ],
+        "cookieNamesAfter": [
+          "__Host-GAPS",
+          "__cf_bm",
+          "__clerk_db_jwt",
+          "__clerk_db_jwt_Lmqpel8T",
+          "__client_uat",
+          "__client_uat_Lmqpel8T",
+          "_cfuvid"
+        ],
+        "cookieNamesSet": [],
+        "suffixDiscovered": true,
+        "sessionCookieClearedByServer": null,
+        "clerkFailures": [],
+        "apiFailures": [],
+        "trpcErrorCodes": [],
+        "consoleErrors": [
+          "Failed to load resource"
+        ],
+        "signIn": {
+          "completed": true,
+          "stage": "submitted",
+          "detail": "the sign-in form was submitted (clicked:Continue with Google) and the browser ended on /v3/signin/identifier",
+          "visibleMessages": [
+            "Forgot email?",
+            "Before using this app, you can review Clerk’s Privacy Policy and Terms of Service."
+          ],
+          "bodyExcerpt": "Sign in with Google Sign in to continue to Clerk Email or phone Forgot email? Before using this app, you can review Clerk’s Privacy Policy a"
+        }
+      },
       {
         "strategy": "session-cookie",
         "signedIn": false,
@@ -51,9 +101,7 @@
         "clerkFailures": [],
         "apiFailures": [],
         "trpcErrorCodes": [],
-        "consoleErrors": [
-          "Failed to load resource"
-        ],
+        "consoleErrors": [],
         "signIn": null
       },
       {
@@ -99,49 +147,6 @@
         "trpcErrorCodes": [],
         "consoleErrors": [],
         "signIn": null
-      },
-      {
-        "strategy": "browser-password-sign-in",
-        "signedIn": false,
-        "navigationStatus": 200,
-        "finalPath": "/sign-in",
-        "finalHost": "nightlamp-frontend.onrender.com",
-        "finalQueryKeys": [
-          "redirect_url"
-        ],
-        "tokenObtained": false,
-        "reason": "the Clerk client reports no session",
-        "signInPageStatus": 200,
-        "clerkClientPresent": true,
-        "cookieNamesObserved": [
-          "__cf_bm",
-          "__clerk_db_jwt",
-          "__clerk_db_jwt_Lmqpel8T",
-          "__client_uat",
-          "__client_uat_Lmqpel8T",
-          "_cfuvid"
-        ],
-        "cookieNamesAfter": [
-          "__cf_bm",
-          "__clerk_db_jwt",
-          "__clerk_db_jwt_Lmqpel8T",
-          "__client_uat",
-          "__client_uat_Lmqpel8T",
-          "_cfuvid"
-        ],
-        "cookieNamesSet": [],
-        "suffixDiscovered": true,
-        "sessionCookieClearedByServer": null,
-        "clerkFailures": [],
-        "apiFailures": [],
-        "trpcErrorCodes": [],
-        "consoleErrors": [],
-        "signIn": {
-          "completed": false,
-          "stage": "second-factor",
-          "detail": "the sign-in reached a second-factor step at /sign-in/factor-two",
-          "skippedSecondFactor": null
-        }
       }
     ]
   },
@@ -172,6 +177,56 @@
       "signedIn": false,
       "strategy": null,
       "sessionAttempts": [
+        {
+          "strategy": "browser-password-sign-in",
+          "signedIn": false,
+          "navigationStatus": 200,
+          "finalPath": "/sign-in",
+          "finalHost": "nightlamp-frontend.onrender.com",
+          "finalQueryKeys": [
+            "redirect_url"
+          ],
+          "tokenObtained": false,
+          "reason": "the Clerk client reports no session",
+          "signInPageStatus": 200,
+          "clerkClientPresent": true,
+          "cookieNamesObserved": [
+            "__cf_bm",
+            "__clerk_db_jwt",
+            "__clerk_db_jwt_Lmqpel8T",
+            "__client_uat",
+            "__client_uat_Lmqpel8T",
+            "_cfuvid"
+          ],
+          "cookieNamesAfter": [
+            "__Host-GAPS",
+            "__cf_bm",
+            "__clerk_db_jwt",
+            "__clerk_db_jwt_Lmqpel8T",
+            "__client_uat",
+            "__client_uat_Lmqpel8T",
+            "_cfuvid"
+          ],
+          "cookieNamesSet": [],
+          "suffixDiscovered": true,
+          "sessionCookieClearedByServer": null,
+          "clerkFailures": [],
+          "apiFailures": [],
+          "trpcErrorCodes": [],
+          "consoleErrors": [
+            "Failed to load resource"
+          ],
+          "signIn": {
+            "completed": true,
+            "stage": "submitted",
+            "detail": "the sign-in form was submitted (clicked:Continue with Google) and the browser ended on /v3/signin/identifier",
+            "visibleMessages": [
+              "Forgot email?",
+              "Before using this app, you can review Clerk’s Privacy Policy and Terms of Service."
+            ],
+            "bodyExcerpt": "Sign in with Google Sign in to continue to Clerk Email or phone Forgot email? Before using this app, you can review Clerk’s Privacy Policy a"
+          }
+        },
         {
           "strategy": "session-cookie",
           "signedIn": false,
@@ -211,9 +266,7 @@
           "clerkFailures": [],
           "apiFailures": [],
           "trpcErrorCodes": [],
-          "consoleErrors": [
-            "Failed to load resource"
-          ],
+          "consoleErrors": [],
           "signIn": null
         },
         {
@@ -259,49 +312,6 @@
           "trpcErrorCodes": [],
           "consoleErrors": [],
           "signIn": null
-        },
-        {
-          "strategy": "browser-password-sign-in",
-          "signedIn": false,
-          "navigationStatus": 200,
-          "finalPath": "/sign-in",
-          "finalHost": "nightlamp-frontend.onrender.com",
-          "finalQueryKeys": [
-            "redirect_url"
-          ],
-          "tokenObtained": false,
-          "reason": "the Clerk client reports no session",
-          "signInPageStatus": 200,
-          "clerkClientPresent": true,
-          "cookieNamesObserved": [
-            "__cf_bm",
-            "__clerk_db_jwt",
-            "__clerk_db_jwt_Lmqpel8T",
-            "__client_uat",
-            "__client_uat_Lmqpel8T",
-            "_cfuvid"
-          ],
-          "cookieNamesAfter": [
-            "__cf_bm",
-            "__clerk_db_jwt",
-            "__clerk_db_jwt_Lmqpel8T",
-            "__client_uat",
-            "__client_uat_Lmqpel8T",
-            "_cfuvid"
-          ],
-          "cookieNamesSet": [],
-          "suffixDiscovered": true,
-          "sessionCookieClearedByServer": null,
-          "clerkFailures": [],
-          "apiFailures": [],
-          "trpcErrorCodes": [],
-          "consoleErrors": [],
-          "signIn": {
-            "completed": false,
-            "stage": "second-factor",
-            "detail": "the sign-in reached a second-factor step at /sign-in/factor-two",
-            "skippedSecondFactor": null
-          }
         }
       ],
       "routes": {
@@ -335,9 +345,9 @@
     "complete": true
   },
   "diagnostics": [
+    "the owner principal tried browser-password-sign-in: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie-refreshed-client-uat: signed in no (the Clerk client reports no session)",
-    "the owner principal tried browser-password-sign-in: signed in no (the Clerk client reports no session)",
     "FAILURE spike: the owner principal stayed signed out after 3 strategies",
     "FAILURE spike: the serving frontend did not accept a controlled Clerk session in the browser"
   ],
