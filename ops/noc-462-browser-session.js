@@ -330,6 +330,7 @@ async function visitRoute(page, route) {
   let navigationStatus = null;
   let finalPath = null;
   let finalHost = null;
+  let finalQueryKeys = [];
   let navigationError = null;
   try {
     const response = await page.goto(`${frontendUrl}${route}`, { waitUntil: 'domcontentloaded', timeout: routeTimeoutMs });
@@ -344,6 +345,7 @@ async function visitRoute(page, route) {
     const finalUrl = new URL(page.url());
     finalPath = finalUrl.pathname;
     finalHost = finalUrl.host;
+    finalQueryKeys = Array.from(finalUrl.searchParams.keys()).sort();
   } catch (error) {
     finalPath = null;
     finalHost = null;
@@ -364,6 +366,7 @@ async function visitRoute(page, route) {
     navigationStatus,
     finalPath,
     finalHost,
+    finalQueryKeys,
     navigationError,
     state: classified.primary,
     stateSignals: classified.signals,
@@ -390,6 +393,33 @@ async function visitRoute(page, route) {
   };
 
   return { entry, dom: second };
+}
+
+async function gotoWithRetry(page, url) {
+  const maxAttempts = 4;
+  let status = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: routeTimeoutMs });
+      status = response ? response.status() : null;
+      if (status !== 503) return { status, attempts: attempt };
+      log(`the frontend answered 503 on attempt ${attempt} (cold start), retrying`);
+      await new Promise((resolve) => setTimeout(resolve, 12000));
+    } catch (error) {
+      log(`the navigation to ${new URL(url).pathname} failed on attempt ${attempt}: ${staticPrefix(error && error.message ? error.message : 'unknown error')}`);
+      await new Promise((resolve) => setTimeout(resolve, 8000));
+    }
+  }
+  return { status, attempts: maxAttempts };
+}
+
+async function waitForClerkClient(page, timeoutMs) {
+  try {
+    await page.waitForFunction(() => Boolean(window.Clerk), { timeout: timeoutMs });
+    return true;
+  } catch (error) {
+    return false;
+  }
 }
 
 async function openPlaybookEntry(page) {
@@ -510,7 +540,32 @@ async function signInWithPassword(page, identity) {
   await page.keyboard.press('Enter');
 
   await new Promise((resolve) => setTimeout(resolve, settleMs + 4000));
-  const finalUrl = new URL(page.url());
+  let finalUrl = new URL(page.url());
+  if (finalUrl.pathname.includes('factor-two')) {
+    let skipped = null;
+    const buttons = await page.$$('button');
+    for (const handle of buttons) {
+      const text = await handle.evaluate((element) => (element.textContent || '').trim());
+      if (/skip|continue without|another method|other method/i.test(text)) {
+        try {
+          await handle.click();
+          await new Promise((resolve) => setTimeout(resolve, settleMs + 2000));
+          skipped = staticPrefix(text);
+        } catch (error) {
+          skipped = 'the skip control could not be clicked';
+        }
+        break;
+      }
+    }
+    finalUrl = new URL(page.url());
+    return {
+      completed: false,
+      stage: 'second-factor',
+      detail: `the sign-in reached a second-factor step at ${finalUrl.pathname}`,
+      skippedSecondFactor: skipped,
+    };
+  }
+
   return {
     completed: true,
     stage: 'submitted',
@@ -544,11 +599,16 @@ async function attemptStrategy(browser, role, identity, strategy) {
     navigationStatus: null,
     finalPath: null,
     finalHost: null,
+    finalQueryKeys: [],
     tokenObtained: false,
     reason: 'the attempt was never started',
+    signInPageStatus: null,
+    clerkClientPresent: false,
     cookieNamesObserved: [],
+    cookieNamesAfter: [],
     cookieNamesSet: [],
     suffixDiscovered: false,
+    sessionCookieClearedByServer: null,
     clerkFailures: [],
     apiFailures: [],
     trpcErrorCodes: [],
@@ -557,8 +617,10 @@ async function attemptStrategy(browser, role, identity, strategy) {
   };
 
   try {
-    await page.goto(`${frontendUrl}/sign-in`, { waitUntil: 'domcontentloaded', timeout: routeTimeoutMs });
-    await new Promise((resolve) => setTimeout(resolve, settleMs + 1500));
+    const warm = await gotoWithRetry(page, `${frontendUrl}/sign-in`);
+    attempt.signInPageStatus = warm.status;
+    attempt.clerkClientPresent = await waitForClerkClient(page, 25000);
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
 
     const observed = await contextCookies(context);
     attempt.cookieNamesObserved = Array.from(new Set(observed.map((cookie) => cookie.name))).sort();
@@ -580,12 +642,20 @@ async function attemptStrategy(browser, role, identity, strategy) {
     attempt.navigationStatus = visited.entry.navigationStatus;
     attempt.finalPath = visited.entry.finalPath;
     attempt.finalHost = visited.entry.finalHost;
+    attempt.finalQueryKeys = visited.entry.finalQueryKeys;
     attempt.tokenObtained = signedInState.tokenObtained;
     attempt.reason = staticPrefix(signedInState.reason);
     attempt.clerkFailures = visited.entry.clerkFailures.concat(sink.clerkFailures).slice(0, 8);
     attempt.apiFailures = visited.entry.apiFailures.slice(0, 8);
     attempt.trpcErrorCodes = visited.entry.trpcErrorCodes;
     attempt.consoleErrors = visited.entry.consoleErrors.concat(sink.consoleErrors).slice(0, 6);
+
+    const after = await contextCookies(context);
+    attempt.cookieNamesAfter = Array.from(new Set(after.map((cookie) => cookie.name))).sort();
+    if (attempt.cookieNamesSet.includes('__session')) {
+      attempt.sessionCookieClearedByServer = !attempt.cookieNamesAfter.includes('__session');
+    }
+
     attempt.signedIn = Boolean(signedInState.tokenObtained)
       && visited.entry.navigationStatus === 200
       && visited.entry.finalPath === '/dashboard';
@@ -775,6 +845,11 @@ async function run() {
     testTeamCreated: Boolean(team && team.teamId),
     teamOwnerBoundToToken: Boolean(team && team.ownerBoundToToken),
     memberJoinedViaInvitation: Boolean(memberJoined && memberJoined.joined),
+    sessionTokenClaimNames: Object.keys(ownerSession.claims || {}).sort(),
+    sessionTokenHasAzp: Boolean(ownerSession.claims && ownerSession.claims.azp),
+    sessionTokenHasOaz: Boolean(ownerSession.claims && ownerSession.claims.oaz),
+    sessionTokenHasSid: Boolean(ownerSession.claims && ownerSession.claims.sid),
+    sessionTokenHasSub: Boolean(ownerSession.claims && ownerSession.claims.sub),
   };
 
   const identitiesWithTokens = [
