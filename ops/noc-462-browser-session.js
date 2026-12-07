@@ -540,16 +540,27 @@ async function readVisibleMessages(page) {
 
 async function submitVisibleForm(page) {
   const handles = await page.$$('button');
+  let fallback = null;
   for (const handle of handles) {
     const text = await handle.evaluate((element) => (element.textContent || '').trim());
     const type = await handle.evaluate((element) => (element.getAttribute('type') || '').toLowerCase());
-    if (type === 'submit' || /continue|sign in|log in|next/i.test(text)) {
+    if (/google|apple|github|linkedin|microsoft|msa|facebook|oauth|sign in with|continue with/i.test(text)) continue;
+    if (type === 'submit') {
       try {
         await handle.click();
         return `clicked:${text ? text.slice(0, 40) : 'submit'}`;
       } catch (error) {
-        return 'the submit control could not be clicked';
+        continue;
       }
+    }
+    if (/^(continue|next|sign in|log in)$/i.test(text)) fallback = handle;
+  }
+  if (fallback) {
+    try {
+      await fallback.click();
+      return 'clicked:the primary control';
+    } catch (error) {
+      return 'the primary control could not be clicked';
     }
   }
   return 'no submit control was rendered';
@@ -561,56 +572,52 @@ async function signInWithPassword(page, identity) {
 
   const identifierInput = await page.waitForSelector('input[name="identifier"]', { timeout: 20000 }).catch(() => null);
   if (!identifierInput) {
-    return { completed: false, stage: 'identifier-field', detail: 'the sign-in form did not render an identifier field' };
+    const visible = await readVisibleMessages(page);
+    return {
+      completed: false,
+      stage: 'identifier-field',
+      detail: 'the sign-in form did not render an identifier field',
+      visibleMessages: visible.messages.map(staticPrefix),
+      bodyExcerpt: staticPrefix(visible.bodyExcerpt),
+    };
   }
   await identifierInput.click({ clickCount: 3 }).catch(() => {});
   await identifierInput.type(identity.email, { delay: 10 });
+  await identifierInput.press('Enter');
 
-  let passwordInput = await page.$('input[name="password"]');
+  const passwordInput = await page.waitForSelector('input[name="password"]', { timeout: 20000 }).catch(() => null);
   if (!passwordInput) {
-    const firstSubmit = await submitVisibleForm(page);
-    passwordInput = await page.waitForSelector('input[name="password"]', { timeout: 20000 }).catch(() => null);
-    if (!passwordInput) {
-      const visible = await readVisibleMessages(page);
-      return {
-        completed: false,
-        stage: 'password-field',
-        detail: `the sign-in form did not render a password field (${firstSubmit})`,
-        visibleMessages: visible.messages.map(staticPrefix),
-        bodyExcerpt: staticPrefix(visible.bodyExcerpt),
-      };
-    }
+    const visible = await readVisibleMessages(page);
+    return {
+      completed: false,
+      stage: 'password-field',
+      detail: 'the identifier step did not reach the password step',
+      visibleMessages: visible.messages.map(staticPrefix),
+      bodyExcerpt: staticPrefix(visible.bodyExcerpt),
+    };
   }
 
   await passwordInput.click({ clickCount: 3 }).catch(() => {});
   await passwordInput.type(identity.password, { delay: 10 });
-  const submitResult = await submitVisibleForm(page);
+  await passwordInput.press('Enter');
   await new Promise((resolve) => setTimeout(resolve, settleMs + 4000));
 
-  const visible = await readVisibleMessages(page);
-  let finalUrl = new URL(page.url());
-  if (finalUrl.pathname.includes('factor-two')) {
-    let skipped = null;
-    const buttons = await page.$$('button');
-    for (const handle of buttons) {
-      const text = await handle.evaluate((element) => (element.textContent || '').trim());
-      if (/skip|continue without|another method|other method/i.test(text)) {
-        try {
-          await handle.click();
-          await new Promise((resolve) => setTimeout(resolve, settleMs + 2000));
-          skipped = staticPrefix(text);
-        } catch (error) {
-          skipped = 'the skip control could not be clicked';
-        }
-        break;
-      }
-    }
-    finalUrl = new URL(page.url());
+  let path = new URL(page.url()).pathname;
+  let visible = await readVisibleMessages(page);
+  let submitResult = 'pressed enter in the password field';
+
+  if (path.includes('factor-two')) {
+    submitResult = await submitVisibleForm(page);
+    await new Promise((resolve) => setTimeout(resolve, settleMs + 4000));
+    path = new URL(page.url()).pathname;
+    visible = await readVisibleMessages(page);
+  }
+
+  if (path.includes('factor-two')) {
     return {
       completed: false,
       stage: 'factor-two',
       detail: `the sign-in remained on the factor-two step (${submitResult})`,
-      skippedSecondFactor: skipped,
       visibleMessages: visible.messages.map(staticPrefix),
       bodyExcerpt: staticPrefix(visible.bodyExcerpt),
     };
@@ -619,7 +626,7 @@ async function signInWithPassword(page, identity) {
   return {
     completed: true,
     stage: 'submitted',
-    detail: `the sign-in form was submitted (${submitResult}) and the browser ended on ${finalUrl.pathname}`,
+    detail: `the sign-in form was submitted (${submitResult}) and the browser ended on ${path}`,
     visibleMessages: visible.messages.map(staticPrefix),
     bodyExcerpt: staticPrefix(visible.bodyExcerpt),
   };
