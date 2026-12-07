@@ -60,8 +60,6 @@ jobs:
     env:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
       FRONTEND_SERVICE_ID: ${{ secrets.RENDER_FRONTEND_SERVICE_ID }}
-      PUPPETEER_CORE_PATH: ${{ runner.temp }}/browser/node_modules/puppeteer-core
-      NODE_PATH: ${{ runner.temp }}/browser/node_modules
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -80,6 +78,8 @@ jobs:
         run: |
           set -euo pipefail
           npm install --prefix "$RUNNER_TEMP/browser" --no-save puppeteer-core@24.15.0
+          echo "PUPPETEER_CORE_PATH=$RUNNER_TEMP/browser/node_modules/puppeteer-core" >> "$GITHUB_ENV"
+          echo "NODE_PATH=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"
           node -e "require(process.env.PUPPETEER_CORE_PATH); console.log('puppeteer-core loaded')"
 
       - name: Locate the Chrome binary
