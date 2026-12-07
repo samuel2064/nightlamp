@@ -95,8 +95,42 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host '  TypeScript compilation: OK' -ForegroundColor Green
 
-# --- Step 4: DPAPI round-trip test with dummy data ----------------------------
-Write-Host "`n[4/7] Running DPAPI encryption/decryption round-trip test..." -ForegroundColor Cyan
+# --- Step 4: Filesystem permission setup (BEFORE credentials) -----------------
+Write-Host "`n[4/7] Configuring filesystem permissions (no admin required)..." -ForegroundColor Cyan
+
+if (-not (Test-Path $SECRET_DIR)) {
+    New-Item -ItemType Directory -Path $SECRET_DIR -Force | Out-Null
+}
+
+# Restrict directory to current user only using icacls (no SeSecurityPrivilege)
+$currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+Write-Host "  Restricting directory access to: $currentUser" -ForegroundColor Gray
+
+icacls "$SECRET_DIR" /inheritance:r /grant:"$currentUser":(F) 2>&1
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Failed to restrict directory permissions on $SECRET_DIR"
+    Pop-Location
+    exit 1
+}
+
+# Verify permissions using a dummy file BEFORE any credentials are written
+$dummyFile = "$SECRET_DIR\.permission-test"
+$null = New-Item -ItemType File -Path $dummyFile -Force | Out-Null
+$dummyContent = 'permission-test-' + [Guid]::NewGuid().ToString()
+$null = Set-Content -Path $dummyFile -Value $dummyContent
+$readBack = Get-Content -Path $dummyFile
+if ($readBack -ne $dummyContent) {
+    Write-Error "Permission verification failed: cannot read back dummy file content"
+    Remove-Item -Path $dummyFile -Force | Out-Null
+    Pop-Location
+    exit 1
+}
+Remove-Item -Path $dummyFile -Force | Out-Null
+Write-Host "  Dummy file permission test: PASS" -ForegroundColor Green
+Write-Host "  Directory restricted to current user only (no inheritance)" -ForegroundColor Green
+
+# --- Step 5: DPAPI encryption/decryption round-trip test ----------------------
+Write-Host "`n[5/7] Running DPAPI encryption/decryption round-trip test..." -ForegroundColor Cyan
 
 function Encrypt-DpapiString([string] $plainText) {
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($plainText)
@@ -124,10 +158,10 @@ if ($dummyPlaintext -ne $dummyDecrypted) {
     exit 1
 }
 Write-Host '  DPAPI round-trip test: PASS' -ForegroundColor Green
-Write-Host '  DPAPI assembly loaded and functional under CurrentUser scope' -ForegroundColor Green
+Write-Host '  DPAPI CurrentUser scope: functional' -ForegroundColor Green
 
-# --- Step 5: Prompt for credentials -------------------------------------------
-Write-Host "`n[5/7] Enter Turso staging database credentials:" -ForegroundColor Cyan
+# --- Step 6: Prompt for credentials -------------------------------------------
+Write-Host "`n[6/7] Enter Turso staging database credentials:" -ForegroundColor Cyan
 
 $tursoUrl = Read-Host -Prompt 'TURSO_DATABASE_URL (e.g. libsql://nightlamp-staging-<org>.turso.io)'
 
@@ -153,22 +187,8 @@ if (-not ($tursoUrl.Contains('turso.io') -or $tursoUrl.Contains('turso.dev'))) {
 Write-Host 'TURSO_AUTH_TOKEN input is hidden (no characters will appear on screen).' -ForegroundColor Gray
 $secureToken = Read-Host -AsSecureString -Prompt 'TURSO_AUTH_TOKEN'
 
-# --- Step 6: Convert SecureString once, encrypt with DPAPI --------------------
-Write-Host "`n[6/7] Encrypting credentials with Windows DPAPI..." -ForegroundColor Cyan
-
-if (-not (Test-Path $SECRET_DIR)) {
-    New-Item -ItemType Directory -Path $SECRET_DIR -Force | Out-Null
-}
-
-# Restrict directory to current user only
-$acl = Get-Acl -Path $SECRET_DIR
-$currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$accessRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-    $currentUser, 'FullControl', 'Allow'
-)
-$acl.SetAccessRuleProtection($true, $false)
-$acl.SetAccessRule($accessRule)
-Set-Acl -Path $SECRET_DIR -AclObject $acl
+# --- Step 7: Convert SecureString once, encrypt with DPAPI, store -------------
+Write-Host "`n[7/7] Encrypting credentials with Windows DPAPI..." -ForegroundColor Cyan
 
 # Convert SecureString to plaintext exactly once via a pinned BSTR pointer
 $bstrPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
@@ -194,22 +214,26 @@ $credentialPayload = @{
     tokenEncrypted = $encryptedToken
 } | ConvertTo-Json -Depth 3
 
+# Write encrypted payload (plaintext token never touches disk)
 $credentialPayload | Out-File -FilePath $SECRET_FILE -Encoding utf8
 
-# Restrict the file to current user only
-$fileAcl = Get-Acl -Path $SECRET_FILE
-$fileAccessRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-    $currentUser, 'FullControl', 'Allow'
-)
-$fileAcl.SetAccessRuleProtection($true, $false)
-$fileAcl.SetAccessRule($fileAccessRule)
-Set-Acl -Path $SECRET_FILE -AclObject $fileAcl
-
+# Restrict the file to current user only using icacls
+icacls "$SECRET_FILE" /inheritance:r /grant:"$currentUser":(F) 2>&1
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Failed to restrict file permissions on $SECRET_FILE"
+    # Remove the file to prevent any plaintext exposure
+    if (Test-Path $SECRET_FILE) {
+        Remove-Item -Path $SECRET_FILE -Force | Out-Null
+    }
+    Pop-Location
+    exit 1
+}
 Write-Host "  Credentials encrypted and stored at: $SECRET_FILE" -ForegroundColor Green
-Write-Host "     DPAPI scope: CurrentUser (only your Windows account can decrypt)" -ForegroundColor Gray
+Write-Host "     DPAPI scope: CurrentUser (only your Windows account can decrypt)" -ForegroundColor Green
+Write-Host "     File permissions: current user only (no inheritance)" -ForegroundColor Green
 
-# --- Step 7: Decrypt and run verification -------------------------------------
-Write-Host "`n[7/7] Decrypting credentials and running verification..." -ForegroundColor Cyan
+# --- Step 8: Decrypt and run verification -------------------------------------
+Write-Host "`n[8/8] Decrypting credentials and running verification..." -ForegroundColor Cyan
 
 $stored = Get-Content -Path $SECRET_FILE -Raw | ConvertFrom-Json
 $decryptedUrl = Decrypt-DpapiString $stored.urlEncrypted
