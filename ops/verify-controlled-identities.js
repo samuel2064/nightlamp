@@ -186,7 +186,7 @@ async function enumerateClerkUsers() {
 
 async function createControlledUser(label) {
   const email = `controlled-${label}-${Date.now()}@${emailDomain}`;
-  const password = 'controlled-verification-' + Date.now();
+  const password = `Nightlamp-${Date.now()}-Aa1!`;
   const firstName = 'Controlled';
   const lastName = label.charAt(0).toUpperCase() + label.slice(1);
   

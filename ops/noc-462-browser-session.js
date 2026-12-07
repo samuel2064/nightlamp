@@ -203,17 +203,24 @@ async function handleResponse(response, sink) {
     return;
   }
 
-  if (isClerk && status >= 400) {
-    let code = null;
+  if (isClerk) {
+    let codes = [];
+    let clerkStatus = null;
     try {
       const body = await response.json();
-      if (body && Array.isArray(body.errors) && body.errors.length > 0 && typeof body.errors[0].code === 'string') {
-        code = body.errors[0].code;
+      if (body && Array.isArray(body.errors)) {
+        codes = body.errors
+          .map((entry) => (entry && typeof entry.code === 'string' ? entry.code : null))
+          .filter(Boolean)
+          .slice(0, 4);
       }
+      if (body && typeof body.status === 'string') clerkStatus = body.status;
     } catch (error) {
-      code = null;
+      codes = [];
     }
-    sink.clerkFailures.push({ path: parsed.pathname, status, code });
+    if (status >= 400 || codes.length > 0 || clerkStatus) {
+      sink.clerkFailures.push({ path: parsed.pathname, status, codes, clerkStatus });
+    }
   }
 }
 
@@ -515,6 +522,39 @@ async function clickBillingPortal(page) {
   return { controlFound: true, outcome, reachedHost, message: toast ? staticPrefix(toast) : null };
 }
 
+async function readVisibleMessages(page) {
+  return await page.evaluate(() => {
+    const textOf = (element) => (element.textContent ? element.textContent.trim() : '');
+    const selectors = ['[role="alert"]', '.text-destructive', '[data-error-message]', 'form p'];
+    const messages = [];
+    for (const selector of selectors) {
+      for (const node of Array.from(document.querySelectorAll(selector))) {
+        const value = textOf(node);
+        if (value && value.length < 220) messages.push(value);
+      }
+    }
+    const bodyText = document.body ? document.body.innerText.replace(/\s+/g, ' ').trim() : '';
+    return { messages: Array.from(new Set(messages)).slice(0, 5), bodyExcerpt: bodyText.slice(0, 260) };
+  });
+}
+
+async function submitVisibleForm(page) {
+  const handles = await page.$$('button');
+  for (const handle of handles) {
+    const text = await handle.evaluate((element) => (element.textContent || '').trim());
+    const type = await handle.evaluate((element) => (element.getAttribute('type') || '').toLowerCase());
+    if (type === 'submit' || /continue|sign in|log in|next/i.test(text)) {
+      try {
+        await handle.click();
+        return `clicked:${text ? text.slice(0, 40) : 'submit'}`;
+      } catch (error) {
+        return 'the submit control could not be clicked';
+      }
+    }
+  }
+  return 'no submit control was rendered';
+}
+
 async function signInWithPassword(page, identity) {
   await page.goto(`${frontendUrl}/sign-in`, { waitUntil: 'domcontentloaded', timeout: routeTimeoutMs });
   await new Promise((resolve) => setTimeout(resolve, settleMs + 2000));
@@ -528,18 +568,26 @@ async function signInWithPassword(page, identity) {
 
   let passwordInput = await page.$('input[name="password"]');
   if (!passwordInput) {
-    await page.keyboard.press('Enter');
+    const firstSubmit = await submitVisibleForm(page);
     passwordInput = await page.waitForSelector('input[name="password"]', { timeout: 20000 }).catch(() => null);
-  }
-  if (!passwordInput) {
-    return { completed: false, stage: 'password-field', detail: 'the sign-in form did not render a password field' };
+    if (!passwordInput) {
+      const visible = await readVisibleMessages(page);
+      return {
+        completed: false,
+        stage: 'password-field',
+        detail: `the sign-in form did not render a password field (${firstSubmit})`,
+        visibleMessages: visible.messages.map(staticPrefix),
+        bodyExcerpt: staticPrefix(visible.bodyExcerpt),
+      };
+    }
   }
 
   await passwordInput.click({ clickCount: 3 }).catch(() => {});
   await passwordInput.type(identity.password, { delay: 10 });
-  await page.keyboard.press('Enter');
-
+  const submitResult = await submitVisibleForm(page);
   await new Promise((resolve) => setTimeout(resolve, settleMs + 4000));
+
+  const visible = await readVisibleMessages(page);
   let finalUrl = new URL(page.url());
   if (finalUrl.pathname.includes('factor-two')) {
     let skipped = null;
@@ -560,16 +608,20 @@ async function signInWithPassword(page, identity) {
     finalUrl = new URL(page.url());
     return {
       completed: false,
-      stage: 'second-factor',
-      detail: `the sign-in reached a second-factor step at ${finalUrl.pathname}`,
+      stage: 'factor-two',
+      detail: `the sign-in remained on the factor-two step (${submitResult})`,
       skippedSecondFactor: skipped,
+      visibleMessages: visible.messages.map(staticPrefix),
+      bodyExcerpt: staticPrefix(visible.bodyExcerpt),
     };
   }
 
   return {
     completed: true,
     stage: 'submitted',
-    detail: `the sign-in form was submitted and the browser ended on ${finalUrl.pathname}`,
+    detail: `the sign-in form was submitted (${submitResult}) and the browser ended on ${finalUrl.pathname}`,
+    visibleMessages: visible.messages.map(staticPrefix),
+    bodyExcerpt: staticPrefix(visible.bodyExcerpt),
   };
 }
 
@@ -674,9 +726,9 @@ async function attemptStrategy(browser, role, identity, strategy) {
 
 async function establishSession(browser, role, identity) {
   const strategies = [
+    { name: 'browser-password-sign-in' },
     { name: 'session-cookie' },
     { name: 'session-cookie-refreshed-client-uat' },
-    { name: 'browser-password-sign-in' },
   ];
 
   const attempts = [];
@@ -721,7 +773,7 @@ async function runPrincipal(browser, role, identity) {
       principal.sessionNote = staticPrefix(signedIn.detail);
       await new Promise((resolve) => setTimeout(resolve, settleMs));
     } else {
-      await page.goto(`${frontendUrl}/sign-in`, { waitUntil: 'domcontentloaded', timeout: routeTimeoutMs });
+      await gotoWithRetry(page, `${frontendUrl}/sign-in`);
       await new Promise((resolve) => setTimeout(resolve, settleMs));
       const suffix = await discoverCookieSuffix(context);
       await setSessionCookies(context, identity.token, suffix);
