@@ -1,15 +1,15 @@
 {
-  "generatedAt": "2026-12-07T07:45:15.596Z",
+  "generatedAt": "2026-12-07T08:13:46.693Z",
   "frontendUrl": "https://nightlamp-frontend.onrender.com",
   "backendUrl": "https://nightlamp-api.onrender.com",
-  "runId": "47774342636",
+  "runId": "47778391336",
   "spike": {
     "status": "failed",
     "stage": "browser-session",
     "detail": "the serving frontend did not accept a controlled Clerk session in the browser",
     "strategy": null,
-    "navigationStatus": 200,
-    "finalPath": "/sign-in",
+    "navigationStatus": null,
+    "finalPath": null,
     "tokenObtained": false,
     "attempts": [
       {
@@ -44,9 +44,11 @@
         "cookieNamesSet": [],
         "suffixDiscovered": true,
         "sessionCookieClearedByServer": null,
+        "extraHeaderUsed": null,
+        "serverRenderedProtectedRoute": false,
         "clerkFailures": [
           {
-            "path": "/v1/client/sign_ins/sia_3N8XCPdcpugZMHXvFaCUVcz5cnw/attempt_second_factor",
+            "path": "/v1/client/sign_ins/sia_3N8ajKRmyuU6XcC5el6oK3Qsrf5/attempt_second_factor",
             "status": 422,
             "codes": [
               "form_param_nil"
@@ -58,14 +60,17 @@
         "trpcErrorCodes": [],
         "consoleErrors": [
           "Failed to load resource",
+          "Failed to load resource",
+          "Failed to load resource",
           "Failed to load resource"
         ],
         "signIn": {
           "completed": false,
           "stage": "factor-two",
           "detail": "the sign-in remained on the factor-two step (clicked:the primary control)",
+          "codeDeliveryAttempt": "clicked:Didn't receive a code? Resend (17)",
           "visibleMessages": [],
-          "bodyExcerpt": "Check your email to continue to nightlamp <email> Enter code. Enter code. Didn't receive a code? Resend (17) You're signing in from a new de"
+          "bodyExcerpt": "Check your email to continue to nightlamp <email> Enter code. Enter code. Didn't receive a code? Resend (14) You're signing in from a new de"
         }
       },
       {
@@ -104,6 +109,8 @@
         ],
         "suffixDiscovered": true,
         "sessionCookieClearedByServer": false,
+        "extraHeaderUsed": null,
+        "serverRenderedProtectedRoute": false,
         "clerkFailures": [],
         "apiFailures": [],
         "trpcErrorCodes": [],
@@ -148,6 +155,39 @@
         ],
         "suffixDiscovered": true,
         "sessionCookieClearedByServer": false,
+        "extraHeaderUsed": null,
+        "serverRenderedProtectedRoute": false,
+        "clerkFailures": [],
+        "apiFailures": [],
+        "trpcErrorCodes": [],
+        "consoleErrors": [],
+        "signIn": null
+      },
+      {
+        "strategy": "bearer-header",
+        "signedIn": false,
+        "navigationStatus": null,
+        "finalPath": null,
+        "finalHost": null,
+        "finalQueryKeys": [],
+        "tokenObtained": false,
+        "reason": "context.setExtraHTTPHeaders is not a function",
+        "signInPageStatus": 200,
+        "clerkClientPresent": true,
+        "cookieNamesObserved": [
+          "__cf_bm",
+          "__clerk_db_jwt",
+          "__clerk_db_jwt_Lmqpel8T",
+          "__client_uat",
+          "__client_uat_Lmqpel8T",
+          "_cfuvid"
+        ],
+        "cookieNamesAfter": [],
+        "cookieNamesSet": [],
+        "suffixDiscovered": true,
+        "sessionCookieClearedByServer": null,
+        "extraHeaderUsed": null,
+        "serverRenderedProtectedRoute": null,
         "clerkFailures": [],
         "apiFailures": [],
         "trpcErrorCodes": [],
@@ -215,9 +255,11 @@
           "cookieNamesSet": [],
           "suffixDiscovered": true,
           "sessionCookieClearedByServer": null,
+          "extraHeaderUsed": null,
+          "serverRenderedProtectedRoute": false,
           "clerkFailures": [
             {
-              "path": "/v1/client/sign_ins/sia_3N8XCPdcpugZMHXvFaCUVcz5cnw/attempt_second_factor",
+              "path": "/v1/client/sign_ins/sia_3N8ajKRmyuU6XcC5el6oK3Qsrf5/attempt_second_factor",
               "status": 422,
               "codes": [
                 "form_param_nil"
@@ -229,14 +271,17 @@
           "trpcErrorCodes": [],
           "consoleErrors": [
             "Failed to load resource",
+            "Failed to load resource",
+            "Failed to load resource",
             "Failed to load resource"
           ],
           "signIn": {
             "completed": false,
             "stage": "factor-two",
             "detail": "the sign-in remained on the factor-two step (clicked:the primary control)",
+            "codeDeliveryAttempt": "clicked:Didn't receive a code? Resend (17)",
             "visibleMessages": [],
-            "bodyExcerpt": "Check your email to continue to nightlamp <email> Enter code. Enter code. Didn't receive a code? Resend (17) You're signing in from a new de"
+            "bodyExcerpt": "Check your email to continue to nightlamp <email> Enter code. Enter code. Didn't receive a code? Resend (14) You're signing in from a new de"
           }
         },
         {
@@ -275,6 +320,8 @@
           ],
           "suffixDiscovered": true,
           "sessionCookieClearedByServer": false,
+          "extraHeaderUsed": null,
+          "serverRenderedProtectedRoute": false,
           "clerkFailures": [],
           "apiFailures": [],
           "trpcErrorCodes": [],
@@ -319,6 +366,39 @@
           ],
           "suffixDiscovered": true,
           "sessionCookieClearedByServer": false,
+          "extraHeaderUsed": null,
+          "serverRenderedProtectedRoute": false,
+          "clerkFailures": [],
+          "apiFailures": [],
+          "trpcErrorCodes": [],
+          "consoleErrors": [],
+          "signIn": null
+        },
+        {
+          "strategy": "bearer-header",
+          "signedIn": false,
+          "navigationStatus": null,
+          "finalPath": null,
+          "finalHost": null,
+          "finalQueryKeys": [],
+          "tokenObtained": false,
+          "reason": "context.setExtraHTTPHeaders is not a function",
+          "signInPageStatus": 200,
+          "clerkClientPresent": true,
+          "cookieNamesObserved": [
+            "__cf_bm",
+            "__clerk_db_jwt",
+            "__clerk_db_jwt_Lmqpel8T",
+            "__client_uat",
+            "__client_uat_Lmqpel8T",
+            "_cfuvid"
+          ],
+          "cookieNamesAfter": [],
+          "cookieNamesSet": [],
+          "suffixDiscovered": true,
+          "sessionCookieClearedByServer": null,
+          "extraHeaderUsed": null,
+          "serverRenderedProtectedRoute": null,
           "clerkFailures": [],
           "apiFailures": [],
           "trpcErrorCodes": [],
@@ -358,16 +438,19 @@
     "complete": true
   },
   "diagnostics": [
+    "the frontend answered 503 on attempt 1 (cold start), retrying",
+    "the frontend answered 503 on attempt 2 (cold start), retrying",
     "the owner principal tried browser-password-sign-in: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie-refreshed-client-uat: signed in no (the Clerk client reports no session)",
-    "FAILURE spike: the owner principal stayed signed out after 3 strategies",
+    "the owner principal tried bearer-header: signed in no (context.setExtraHTTPHeaders is not a function)",
+    "FAILURE spike: the owner principal stayed signed out after 4 strategies",
     "FAILURE spike: the serving frontend did not accept a controlled Clerk session in the browser"
   ],
   "failures": [
     {
       "stage": "spike",
-      "detail": "the owner principal stayed signed out after 3 strategies"
+      "detail": "the owner principal stayed signed out after 4 strategies"
     },
     {
       "stage": "spike",
