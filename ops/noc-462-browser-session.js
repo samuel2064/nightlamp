@@ -812,18 +812,34 @@ async function runPrincipal(browser, role, identity) {
   return principal;
 }
 
-async function cleanup(team, identities, ownerToken) {
+async function deleteTeamWithStatus(ownerToken, teamId) {
+  const response = await fetch(`${backendUrl}/api/teams/${teamId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${ownerToken}` },
+  });
+  return { status: response.status, ok: response.status >= 200 && response.status < 300 };
+}
+
+async function cleanup(team, identities, ownerIdentity, ownerSession) {
   const summary = {
     status: 'complete',
     teamDeleted: false,
+    teamDeleteStatus: null,
     sessionsRevoked: 0,
     usersDeleted: 0,
     usersExpected: identities.filter((identity) => identity && identity.userId).length,
     complete: false,
   };
 
-  if (team && team.teamId && ownerToken) {
-    summary.teamDeleted = await controlled.deleteTeam(ownerToken, team.teamId);
+  if (team && team.teamId && ownerIdentity && ownerIdentity.userId) {
+    await controlled.revokeSession(ownerIdentity.userId);
+    const fresh = await controlled.mintAndRevokeSession(ownerIdentity.userId, 'owner-cleanup');
+    const token = fresh ? fresh.token : (ownerSession ? ownerSession.token : null);
+    if (token) {
+      const result = await deleteTeamWithStatus(token, team.teamId);
+      summary.teamDeleted = result.ok;
+      summary.teamDeleteStatus = result.status;
+    }
   }
 
   const revoked = await controlled.revokeAllSessions();
@@ -843,7 +859,7 @@ async function cleanup(team, identities, ownerToken) {
       return summary;
     }
     summary.status = 'incomplete';
-    recordFailure('cleanup', `the cleanup did not finish: team ${summary.teamDeleted ? 'deleted' : 'kept'}, users deleted ${summary.usersDeleted}/${summary.usersExpected}`);
+    recordFailure('cleanup', `the cleanup did not finish: team ${summary.teamDeleted ? 'deleted' : 'kept'} (status ${summary.teamDeleteStatus}), users deleted ${summary.usersDeleted}/${summary.usersExpected}`);
   }
   return summary;
 }
@@ -870,7 +886,7 @@ async function run() {
       stage: 'identity',
       detail: 'the controlled identities could not be created',
     };
-    report.cleanup = await cleanup(null, identities, null);
+    report.cleanup = await cleanup(null, identities, null, null);
     return;
   }
 
@@ -883,7 +899,7 @@ async function run() {
       stage: 'session',
       detail: 'the controlled sessions could not be minted',
     };
-    report.cleanup = await cleanup(null, identities, ownerSession ? ownerSession.token : null);
+    report.cleanup = await cleanup(null, identities, owner, ownerSession);
     return;
   }
 
@@ -925,7 +941,7 @@ async function run() {
       stage: 'browser',
       detail: `no Chrome binary was found at ${executablePath}`,
     };
-    report.cleanup = await cleanup(team, identities, ownerSession.token);
+    report.cleanup = await cleanup(team, identities, owner, ownerSession);
     return;
   }
 
@@ -997,7 +1013,7 @@ async function run() {
     }
   }
 
-  report.cleanup = await cleanup(team, identities, ownerSession.token);
+  report.cleanup = await cleanup(team, identities, owner, ownerSession);
 }
 
 async function main() {
@@ -1009,7 +1025,7 @@ async function main() {
       : { status: 'failed', stage: 'harness', detail: scrub(error && error.message ? error.message : 'unknown error') };
     recordFailure('harness', error && error.message ? error.message : 'unknown error');
     try {
-      report.cleanup = await cleanup(null, [], null);
+      report.cleanup = await cleanup(null, [], null, null);
     } catch (cleanupError) {
       report.cleanup = { status: 'incomplete', complete: false };
     }

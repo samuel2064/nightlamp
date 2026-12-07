@@ -186,26 +186,40 @@ async function enumerateClerkUsers() {
 
 async function createControlledUser(label) {
   const email = `controlled-${label}-${Date.now()}@${emailDomain}`;
-  const password = `Nightlamp-${Date.now()}-Aa1!`;
+  const password = `Zq7${Date.now()}Kq2!`;
   const firstName = 'Controlled';
   const lastName = label.charAt(0).toUpperCase() + label.slice(1);
-  
-  const createResponse = await clerkRequest('POST', '/users', {
+
+  let createResponse = await clerkRequest('POST', '/users', {
     email_address: [email],
     password,
     first_name: firstName,
     last_name: lastName,
-    skip_password_requirement: true,
-    skip_password_confirmation: true,
   });
-  
+
+  if (createResponse.status < 200 || createResponse.status >= 300 || !createResponse.body || !createResponse.body.id) {
+    log(`POST create controlled ${label} user -> HTTP ${createResponse.status}, retrying with the password requirement skipped`);
+    createResponse = await clerkRequest('POST', '/users', {
+      email_address: [email],
+      password,
+      first_name: firstName,
+      last_name: lastName,
+      skip_password_requirement: true,
+      skip_password_confirmation: true,
+    });
+  }
+
   log(`POST create controlled ${label} user -> HTTP ${createResponse.status}`);
   if (createResponse.status < 200 || createResponse.status >= 300 || !createResponse.body || !createResponse.body.id) {
     log(`  Failed to create controlled ${label}: ${createResponse.status}`);
     return null;
   }
-  
+
   const userId = createResponse.body.id;
+  const passwordSet = await clerkRequest('PUT', `/users/${userId}/password`, { password });
+  log(`PUT set the controlled ${label} password -> HTTP ${passwordSet.status}`);
+  report.identity.controlledPasswordSetStatus = passwordSet.status;
+
   log(`Created controlled ${label}`);
   return { userId, email, password };
 }
@@ -1246,6 +1260,7 @@ module.exports = {
   createControlledUser,
   createControlledOwner,
   mintAndRevokeSession,
+  revokeSession,
   revokeAllSessions,
   createTestTeam,
   inviteAndAcceptMember,
