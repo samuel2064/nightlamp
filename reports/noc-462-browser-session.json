@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-07T08:48:54.092Z",
+  "generatedAt": "2026-12-07T08:56:31.996Z",
   "frontendUrl": "https://nightlamp-frontend.onrender.com",
   "backendUrl": "https://nightlamp-api.onrender.com",
-  "runId": "47783806425",
+  "runId": "47784986624",
   "spike": {
     "status": "failed",
     "stage": "browser-session",
@@ -49,7 +49,7 @@
         "serverRenderedProtectedRoute": false,
         "clerkFailures": [
           {
-            "path": "/v1/client/sign_ins/sia_3N8f0A4r3jqOpBDbvvratiNqwUB/attempt_second_factor",
+            "path": "/v1/client/sign_ins/<sign-in-attempt>/attempt_second_factor",
             "status": 422,
             "codes": [
               "form_param_nil"
@@ -60,8 +60,6 @@
         "apiFailures": [],
         "trpcErrorCodes": [],
         "consoleErrors": [
-          "Failed to load resource",
-          "Failed to load resource",
           "Failed to load resource",
           "Failed to load resource"
         ],
@@ -235,7 +233,9 @@
     "sessionTokenHasAzp": false,
     "sessionTokenHasOaz": false,
     "sessionTokenHasSid": true,
-    "sessionTokenHasSub": true
+    "sessionTokenHasSub": true,
+    "controlledUserCreateStatus": 200,
+    "controlledPasswordSetStatus": 404
   },
   "principals": [
     {
@@ -280,7 +280,7 @@
           "serverRenderedProtectedRoute": false,
           "clerkFailures": [
             {
-              "path": "/v1/client/sign_ins/sia_3N8f0A4r3jqOpBDbvvratiNqwUB/attempt_second_factor",
+              "path": "/v1/client/sign_ins/<sign-in-attempt>/attempt_second_factor",
               "status": 422,
               "codes": [
                 "form_param_nil"
@@ -291,8 +291,6 @@
           "apiFailures": [],
           "trpcErrorCodes": [],
           "consoleErrors": [
-            "Failed to load resource",
-            "Failed to load resource",
             "Failed to load resource",
             "Failed to load resource"
           ],
@@ -478,8 +476,6 @@
     "complete": true
   },
   "diagnostics": [
-    "the frontend answered 503 on attempt 1 (cold start), retrying",
-    "the frontend answered 503 on attempt 2 (cold start), retrying",
     "the owner principal tried browser-password-sign-in: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie-refreshed-client-uat: signed in no (the Clerk client reports no session)",
