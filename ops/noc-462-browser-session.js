@@ -566,40 +566,59 @@ async function submitVisibleForm(page) {
   return 'no submit control was rendered';
 }
 
+async function fillField(page, selector, value) {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const handle = await page.waitForSelector(selector, { timeout: 15000 }).catch(() => null);
+    if (!handle) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      continue;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    try {
+      await handle.click({ clickCount: 3 });
+      await page.keyboard.down('Control');
+      await page.keyboard.press('KeyA');
+      await page.keyboard.up('Control');
+      await handle.type(value, { delay: 15 });
+      const length = await handle.evaluate((element) => (element.value || '').length);
+      if (length > 0) return { filled: true, length };
+    } catch (error) {
+      continue;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 800));
+  }
+  return { filled: false, length: 0 };
+}
+
 async function signInWithPassword(page, identity) {
   await page.goto(`${frontendUrl}/sign-in`, { waitUntil: 'domcontentloaded', timeout: routeTimeoutMs });
   await new Promise((resolve) => setTimeout(resolve, settleMs + 2000));
 
-  const identifierInput = await page.waitForSelector('input[name="identifier"]', { timeout: 20000 }).catch(() => null);
-  if (!identifierInput) {
+  const identifierFill = await fillField(page, 'input[name="identifier"]', identity.email);
+  if (!identifierFill.filled) {
     const visible = await readVisibleMessages(page);
     return {
       completed: false,
       stage: 'identifier-field',
-      detail: 'the sign-in form did not render an identifier field',
+      detail: 'the sign-in form did not accept the controlled email',
       visibleMessages: visible.messages.map(staticPrefix),
       bodyExcerpt: staticPrefix(visible.bodyExcerpt),
     };
   }
-  await identifierInput.click({ clickCount: 3 }).catch(() => {});
-  await identifierInput.type(identity.email, { delay: 10 });
-  await identifierInput.press('Enter');
+  await page.keyboard.press('Enter');
 
-  const passwordInput = await page.waitForSelector('input[name="password"]', { timeout: 20000 }).catch(() => null);
-  if (!passwordInput) {
+  const passwordFill = await fillField(page, 'input[name="password"]', identity.password);
+  if (!passwordFill.filled) {
     const visible = await readVisibleMessages(page);
     return {
       completed: false,
       stage: 'password-field',
-      detail: 'the identifier step did not reach the password step',
+      detail: 'the sign-in form did not accept the controlled password',
       visibleMessages: visible.messages.map(staticPrefix),
       bodyExcerpt: staticPrefix(visible.bodyExcerpt),
     };
   }
-
-  await passwordInput.click({ clickCount: 3 }).catch(() => {});
-  await passwordInput.type(identity.password, { delay: 10 });
-  await passwordInput.press('Enter');
+  await page.keyboard.press('Enter');
   await new Promise((resolve) => setTimeout(resolve, settleMs + 4000));
 
   let path = new URL(page.url()).pathname;
