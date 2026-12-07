@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-07T11:18:51.838Z",
+  "generatedAt": "2026-12-07T16:07:05.865Z",
   "frontendUrl": "https://nightlamp-frontend.onrender.com",
   "backendUrl": "https://nightlamp-api.onrender.com",
-  "runId": "47808656154",
+  "runId": "47862216142",
   "spike": {
     "status": "failed",
     "stage": "browser-session",
