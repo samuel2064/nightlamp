@@ -52,6 +52,65 @@ jobs:
         run: |
           node ops/guard-harness.js ops/noc-462-browser-session.js ops/fixtures/status-report.json
 
+  controlled-identity-regression:
+    name: Regression check for the shared controlled identity script
+    needs: guard-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      FRONTEND_SERVICE_ID: ${{ secrets.RENDER_FRONTEND_SERVICE_ID }}
+      RESULT_FILE: /tmp/controlled-identity-regression.json
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Run the existing controlled identity verification
+        id: regression
+        run: |
+          set +e
+          node ops/verify-controlled-identities.js
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "the controlled identity verification exited with $code"
+
+      - name: Check the probe result
+        run: |
+          set -euo pipefail
+          test -f "$RESULT_FILE" || { echo "::error::the verification produced no report"; exit 1; }
+          node ops/guard-harness.js ops/verify-controlled-identities.js "$RESULT_FILE"
+          {
+            echo "## Shared controlled identity script (regression check)"
+            echo
+            jq -r '"- probes as expected: \(.probesPassed // 0)/\(.probesTotal // 0)"' "$RESULT_FILE"
+            jq -r '"- contract mismatches: \(.identity.contractMismatches // 0)"' "$RESULT_FILE"
+            jq -r '"- run invalid: \(.identity.runInvalid // false)"' "$RESULT_FILE"
+            jq -r '"- test team removed: \(.identity.testTeamRemoved // false)"' "$RESULT_FILE"
+            jq -r '"- full matrix run: \(.identity.fullMatrixRun // false)"' "$RESULT_FILE"
+          } >> "$GITHUB_STEP_SUMMARY"
+          passed="$(jq -r '.probesPassed // 0' "$RESULT_FILE")"
+          total="$(jq -r '.probesTotal // 0' "$RESULT_FILE")"
+          if [ "$total" = "0" ] || [ "$passed" != "$total" ]; then
+            echo "::error::the controlled identity verification reported $passed/$total probes"
+            exit 1
+          fi
+
+      - name: Fail the job when the verification did not pass
+        if: always()
+        run: |
+          code="${{ steps.regression.outputs.exit_code }}"
+          if [ -z "$code" ]; then
+            code=1
+          fi
+          if [ "$code" != "0" ]; then
+            echo "::error::the controlled identity verification exited with $code"
+            exit 1
+          fi
+
   browser-session:
     name: Run the browser session matrix against the serving frontend
     needs: guard-checks
