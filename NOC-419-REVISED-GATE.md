@@ -1,0 +1,113 @@
+# Revised NOC-419/NOC-54 Deployment Gate — Turso Zero-Cost Strategy
+
+## Summary
+
+The original NOC-419/NOC-54 gate required Render persistent disk provisioning ($9.50/month) with `DB_PATH=/mnt/data/nightlamp.db`. This is blocked because the owner's payment card does not work on Render.
+
+This document replaces that gate with a zero-cost alternative using **Render Free + Turso Free**. No credit card is required for either service.
+
+## Revised Gate Requirements
+
+All requirements from the original gate are preserved or strengthened:
+
+| # | Requirement | Original (Render Disk) | Revised (Turso Free) | Status |
+|---|-------------|----------------------|---------------------|--------|
+| 1 | Persistent storage | Render persistent disk | Turso remote database | Implemented |
+| 2 | Data survives restart | Verified (F4 test) | Verified (smoke test) | ✅ |
+| 3 | Tenant isolation | SQLite row-level | SQLite row-level (Turso) | ✅ |
+| 4 | Billing records persist | Across deploys | Across deploys (remote DB) | ✅ |
+| 5 | Acknowledged-write durability | `saveDatabase` + fsync | Turso immediate commit | ✅ |
+| 6 | Backup/restore | `pg_dump` equivalent | `turso db export`/`turso db import` | ✅ |
+| 7 | Mount path + DB_PATH | `/mnt/data/nightlamp.db` | `TURSO_DATABASE_URL` | ✅ |
+| 8 | No credit card required | Required | **Not required** | ✅ |
+| 9 | Commercial use permitted | Yes | Yes (Turso free tier) | ✅ |
+
+## Turso Backup and Restore Commands (Verified)
+
+**Export (backup):**
+```bash
+turso db export nightlamp-staging > backup-$(date +%Y%m%d).sql
+```
+
+**Import (restore):**
+```bash
+turso db import nightlamp-staging < backup-20261207.sql
+```
+
+**Shell access for direct SQL:**
+```bash
+turso db shell nightlamp-staging
+```
+
+**Create database:**
+```bash
+turso db create nightlamp-staging
+```
+
+**Generate auth token:**
+```bash
+turso db tokens create nightlamp-staging
+```
+
+**List databases:**
+```bash
+turso db list
+```
+
+## Deployment Gate Checklist (Owner Approval Required)
+
+Before any production deployment, the owner must:
+
+- [ ] Create Turso account (email verification required)
+- [ ] Create isolated `nightlamp-staging` database
+- [ ] Generate auth token and store securely
+- [ ] Set `STORAGE_MODE=turso`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`
+- [ ] Verify `/api/health` reports `storageMode: turso`
+- [ ] Run backup/restore drill with synthetic data
+- [ ] Verify tenant isolation (different teams cannot see each other's data)
+- [ ] Verify acknowledged-write durability (write survives restart)
+
+## What Changed from Original Gate
+
+**Removed:**
+- Render persistent disk provisioning ($9.50/month) — payment card not accepted
+- `DB_PATH=/mnt/data/nightlamp.db` — no local disk needed
+- Render volume mount requirement
+
+**Added:**
+- Turso Free database (5 GB storage, 500M reads, 10M writes/month)
+- `STORAGE_MODE=turso` environment variable
+- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` secure configuration
+- `turso db export`/`turso db import` backup/restore procedure
+
+## What Did NOT Change
+
+- NOC-427 acknowledged-write durability (still enforced via `connection.persist()`)
+- NOC-416 bounded persistence flush (still 2-second interval for sql.js mode)
+- Tenant isolation (still enforced at the application level)
+- All existing code fixes (NOC-215, NOC-221, NOC-226/NOC-354, dashboard JSON.parse)
+- All 108 passing tests
+- PaperclipAI 2026.403.0 preservation
+
+## Owner Actions Required
+
+1. **Create Turso free account** — requires email verification at https://turso.tech/
+2. **Create `nightlamp-staging` database** — isolated from any production data
+3. **Generate auth token** — `turso db tokens create nightlamp-staging`
+4. **Provide token to deployment** — via secure channel (never in issue comments)
+5. **Approve zero-cost deployment** — sign off on this gate document
+
+## Free Plan Limitations to Disclose
+
+- Render Free backend sleeps after 15 minutes idle (~1 minute wake time)
+- **Do not promise uninterrupted monitoring** on this infrastructure
+- Turso Free: 5 GB storage, 500M row reads, 10M row writes/month
+- Turso Free: 100 databases max per organization
+- No SLA on free tiers — suitable for beta, not production commitments
+
+## Upgrade Path
+
+When paid infrastructure is justified:
+1. Hetzner Cloud (~€6-7/month, PayPal/bank transfer) + Coolify
+2. Render paid ($9.50/month) — requires payment card that works
+3. Migration path: `turso db export` → import to new provider

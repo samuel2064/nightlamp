@@ -3,6 +3,7 @@ import { Pool, PoolClient } from 'pg';
 import * as fs from 'fs';
 import * as path from 'path';
 import { TursoAdapter } from './turso-adapter';
+import { initializeTursoSchema } from './turso-schema';
 
 export type StorageMode = 'sqlite' | 'postgres' | 'turso';
 
@@ -58,6 +59,11 @@ export async function createConnection(config: DatabaseConfig): Promise<Database
 
 async function createTursoConnection(tursoUrl: string, tursoAuthToken?: string): Promise<DatabaseConnection> {
   const adapter = await TursoAdapter.create({ url: tursoUrl, authToken: tursoAuthToken });
+
+  // Initialize the complete Nightlamp schema on the remote Turso database.
+  // Every DDL statement is awaited sequentially so the application only serves
+  // requests after the schema is fully in place.
+  await initializeTursoSchema(adapter);
 
   return {
     db: adapter,
@@ -185,10 +191,12 @@ export function getStorageMode(config: DatabaseConfig): StorageMode {
  * though boot wires the sql.js adapter; callers that must describe the live
  * process (NOC-416 `/api/health`) use this instead.
  */
-export function describeActiveStorageMode(db: SqlJsDatabase | PostgresAdapter): StorageMode {
+export function describeActiveStorageMode(db: SqlJsDatabase | PostgresAdapter | TursoAdapter): StorageMode {
   // The sql.js adapter exposes a synchronous export(); the Postgres adapter
-  // defined in this module does not.
-  return typeof (db as any).export === 'function' ? 'sqlite' : 'postgres';
+  // defined in this module does not. TursoAdapter exposes an async close().
+  if (typeof (db as any).export === 'function') return 'sqlite';
+  if ((db as TursoAdapter).constructor?.name === 'TursoAdapter') return 'turso';
+  return 'postgres';
 }
 
 export function isProduction(): boolean {
@@ -210,8 +218,12 @@ export function getSqliteDatabasePath(): string {
 
 export function getDatabaseConfig(): DatabaseConfig {
   const databaseUrl = process.env.DATABASE_URL;
+  const tursoUrl = process.env.TURSO_DATABASE_URL;
   const dbPath = getSqliteDatabasePath();
 
+  if (tursoUrl) {
+    return { mode: 'turso', tursoUrl, tursoAuthToken: process.env.TURSO_AUTH_TOKEN };
+  }
   if (databaseUrl) {
     return { mode: 'postgres', databaseUrl };
   }

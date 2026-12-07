@@ -139,7 +139,7 @@ function normalizePath(path: string): string {
 let imageMutationCount = 0;
 const instrumentedDatabases = new WeakSet<object>();
 
-function instrumentImageMutations(db: Database): void {
+function instrumentImageMutations(db: any): void {
   if (instrumentedDatabases.has(db)) return;
   instrumentedDatabases.add(db);
   const delegated = db.run.bind(db);
@@ -155,7 +155,7 @@ function instrumentImageMutations(db: Database): void {
  * `src/index.ts`; an explicit `flushBeforeAck` override still wins (tests use
  * it), and a process with no controller leaves every acknowledgement as it was.
  */
-function resolveFlushBeforeAck(db: Database, override?: () => boolean): (() => boolean) | undefined {
+function resolveFlushBeforeAck(db: any, override?: () => boolean): (() => boolean) | undefined {
   if (override) return override;
   const controller = getPersistenceControllerForDatabase(db);
   if (!controller) return undefined;
@@ -336,7 +336,7 @@ function requireTenantScope(res: ServerResponse, teamId: string | null): boolean
   return false;
 }
 
-function buildEventsPayload(db: Database, params: URLSearchParams, teamId: string | null): { events: any[]; count: number; limit: number; offset: number } {
+function buildEventsPayload(db: any, params: URLSearchParams, teamId: string | null): { events: any[]; count: number; limit: number; offset: number } {
   const limit = Math.min(parseInt(params.get('limit') || '50', 10), 200);
   const offset = parseInt(params.get('offset') || '0', 10);
   const type = params.get('type') || '';
@@ -373,7 +373,7 @@ function buildEventsPayload(db: Database, params: URLSearchParams, teamId: strin
   return { events, count: events.length, limit, offset };
 }
 
-function buildCheckResultsPayload(db: Database, params: URLSearchParams, teamId: string | null): { results: any[]; count: number; limit: number; offset: number } {
+function buildCheckResultsPayload(db: any, params: URLSearchParams, teamId: string | null): { results: any[]; count: number; limit: number; offset: number } {
   const limit = Math.min(parseInt(params.get('limit') || '50', 10), 200);
   const offset = parseInt(params.get('offset') || '0', 10);
   const status = params.get('status') || '';
@@ -402,7 +402,7 @@ function buildCheckResultsPayload(db: Database, params: URLSearchParams, teamId:
   return { results: results_list, count: results_list.length, limit, offset };
 }
 
-export function startApiServer(db: Database, config: ApiConfig): http.Server {
+export function startApiServer(db: any, config: ApiConfig): http.Server {
   // NOC-427: one observation point for every mutation this server's handlers
   // perform against the shared image, and the flush the acknowledgement gate
   // resolves from the same `db` instance.

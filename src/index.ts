@@ -2,10 +2,9 @@ import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as cron from 'node-cron';
-import { Database } from 'sql.js';
 import * as dotenv from 'dotenv';
 import { v4 as uuidv4 } from 'uuid';
-import { createDatabase, saveDatabase, getDatabaseConfig, isProduction, getBootId, shouldWarnAboutEphemeralStorage, createPersistenceController, getPersistIntervalSeconds, type PersistenceController } from './db';
+import { getDatabaseConfig, isProduction, getBootId, shouldWarnAboutEphemeralStorage, createConnection, createPersistenceController, getPersistIntervalSeconds, type PersistenceController, type DatabaseConnection } from './db';
 import { SentryConfig, SentryIssue, UptimeRobotConfig, UptimeRobotMonitor, XConfig, buildAuthorizeUrl, postThread, verifyCredentials, refreshAccessToken, exchangeCodeForToken, parseLaunchThread, isSentryConfigPlaceholder, isUptimeRobotConfigPlaceholder } from './connectors';
 import { runSentryCheck, runUptimeRobotCheck, sanitizeChecks } from './engine';
 import { createStripeClient } from './billing';
@@ -28,7 +27,8 @@ const DB_PATH = process.env.DB_PATH || './data/nightlamp.db';
 const PLAYBOOK_DIR = process.env.PLAYBOOK_DIR || './playbook';
 const API_PORT = parseInt(process.env.PORT || process.env.API_PORT || '3001', 10);
 
-let db: Database;
+let db: any;
+let connection: DatabaseConnection | null = null;
 let sentryIssueCache: SentryIssue[] = [];
 let uptimeRobotMonitorCache: UptimeRobotMonitor[] = [];
 let persistence: PersistenceController | null = null;
@@ -44,22 +44,23 @@ async function init(): Promise<void> {
   // Warn only when the database path is on the local container filesystem (not persistent volume)
   // and we're in production. The CEO chose Option 1 (Render disk) with DB_PATH on the mount,
   // so warn when the path is NOT under the persistent disk mount point.
-const warning = shouldWarnAboutEphemeralStorage(dbConfig);
+  const warning = shouldWarnAboutEphemeralStorage(dbConfig);
   if (warning) {
     console.warn(`\u26a0\ufe0f  [Nightlamp] ${warning}`);
   }
 
   console.log('[Nightlamp] Initializing health check engine...');
-  db = await createDatabase(dbConfig.sqlitePath);
+  connection = await createConnection(dbConfig);
+  db = connection!.db;
   setDb(db);
   initEngine();
 
   // NOC-416: the API serves from an in-memory image, so an acknowledged write
-  // only reaches DB_PATH when something saves it. Bound that delay explicitly
+  // only reaches durable storage when something saves it. Bound that delay explicitly
   // and publish the bound on /api/health instead of relying on a save cron.
-  persistence = createPersistenceController(db, DB_PATH);
+  persistence = createPersistenceController(connection!);
   persistence.start();
-  console.log(`[Nightlamp] Persisting acknowledged writes every ${getPersistIntervalSeconds()}s to ${DB_PATH}`);
+  console.log(`[Nightlamp] Persisting acknowledged writes every ${getPersistIntervalSeconds()}s`);
 
   // Repair monitor rows left behind by older deployments: collapsed duplicate
   // monitor rows and disabled any still holding placeholder credentials.
@@ -69,7 +70,7 @@ const warning = shouldWarnAboutEphemeralStorage(dbConfig);
       `[Nightlamp] Monitor hygiene: ${sanitized.duplicatesDisabled} duplicate(s) disabled, ` +
       `${sanitized.placeholdersDisabled} placeholder monitor(s) disabled`
     );
-    saveDatabase(db, DB_PATH);
+    connection!.persist();
   }
 
   const sentryToken = process.env.SENTRY_AUTH_TOKEN;
@@ -90,7 +91,7 @@ const warning = shouldWarnAboutEphemeralStorage(dbConfig);
         if (result.failureEvents > 0) {
           console.log(`[Nightlamp] ${result.failureEvents} failure(s) detected, playbook: ${result.playbookEntries.join(', ')}`);
         }
-        saveDatabase(db, DB_PATH);
+        connection!.persist();
       } catch (err: any) {
         console.error(`[Nightlamp] Sentry check failed: ${err.message}`);
       }
@@ -118,7 +119,7 @@ const warning = shouldWarnAboutEphemeralStorage(dbConfig);
         if (result.failureEvents > 0) {
           console.log(`[Nightlamp] ${result.failureEvents} failure(s) detected, playbook: ${result.playbookEntries.join(', ')}`);
         }
-        saveDatabase(db, DB_PATH);
+        connection!.persist();
       } catch (err: any) {
         console.error(`[Nightlamp] UptimeRobot check failed: ${err.message}`);
       }
@@ -185,7 +186,7 @@ const warning = shouldWarnAboutEphemeralStorage(dbConfig);
               `INSERT INTO x_tokens (id, access_token, refresh_token, scope, expires_at) VALUES (?, ?, ?, ?, ?)`,
               ['active', refreshed.accessToken, refreshed.refreshToken, refreshed.scope, expiresAt]
             );
-            saveDatabase(db, DB_PATH);
+            connection!.persist();
             console.log('[Nightlamp] X/Twitter token refreshed');
           } catch (err: any) {
             console.error(`[Nightlamp] X/Twitter token refresh failed: ${err.message}`);
@@ -233,7 +234,7 @@ const warning = shouldWarnAboutEphemeralStorage(dbConfig);
                 [results[i].tweetId, group[i].id]
               );
             }
-            saveDatabase(db, DB_PATH);
+            connection!.persist();
             console.log(`[Nightlamp] Scheduled thread posted: ${results.length} tweets`);
           } catch (err: any) {
             for (const p of group) {
@@ -242,7 +243,7 @@ const warning = shouldWarnAboutEphemeralStorage(dbConfig);
                 [err.message, p.id]
               );
             }
-            saveDatabase(db, DB_PATH);
+            connection!.persist();
             console.error(`[Nightlamp] Scheduled thread post failed: ${err.message}`);
           }
         }
@@ -282,7 +283,7 @@ const warning = shouldWarnAboutEphemeralStorage(dbConfig);
                   [postId, results[i].text, i + 1, results[i].tweetId]
                 );
               }
-              saveDatabase(db, DB_PATH);
+              connection!.persist();
             }).catch((err: any) => {
               console.error(`[Nightlamp] Failed to post launch thread: ${err.message}`);
             });
@@ -318,7 +319,7 @@ function shutdown(): void {
     persistence.stop();
     persistence.flush();
   } else if (db) {
-    saveDatabase(db, DB_PATH);
+    connection!.persist();
   }
   process.exit(0);
 }

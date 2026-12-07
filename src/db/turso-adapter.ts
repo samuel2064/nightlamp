@@ -33,6 +33,7 @@ export class TursoAdapter {
   private client: ClientType | null = null;
   private readonly config: TursoAdapterConfig;
   private initialized = false;
+  private rowsModified = 0;
 
   constructor(config: TursoAdapterConfig) {
     this.config = config;
@@ -73,7 +74,12 @@ export class TursoAdapter {
 
   async run(sql: string, params?: any[]): Promise<void> {
     const client = this._requireClient();
-    await client.execute({ sql, args: params ?? [] });
+    const result = await client.execute({ sql, args: params ?? [] });
+    this.rowsModified = result.rowsAffected ?? 0;
+  }
+
+  getRowsModified(): number {
+    return this.rowsModified;
   }
 
   async batch(statements: any[], type?: 'write' | 'read' | 'deferred'): Promise<void> {
