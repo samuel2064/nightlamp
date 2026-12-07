@@ -352,6 +352,10 @@ jobs:
           else
             cp "$RESULT_FILE" /tmp/report.json
           fi
+          node ops/guard-harness.js ops/noc-462-browser-session.js /tmp/report.json || {
+            echo "::error::the browser session report did not pass the identifier redaction guard, it is not published"
+            exit 1
+          }
           {
             echo "## NOC-462 browser session harness"
             echo

@@ -102,6 +102,10 @@ jobs:
           else
             cp "$RESULT_FILE" /tmp/report.json
           fi
+          node ops/guard-harness.js ops/verify-controlled-identities.js /tmp/report.json || {
+            echo "::error::the verification report did not pass the identifier redaction guard, it is not published"
+            exit 1
+          }
           {
             echo "## Controlled identity verification"
             echo
