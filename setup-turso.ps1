@@ -16,6 +16,9 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+# --- Load required .NET assembly for DPAPI (PowerShell 5.1 compatibility) -----
+Add-Type -AssemblyName System.Security
+
 # --- Paths --------------------------------------------------------------------
 $WORKTREE = 'D:\paperclip-pre-migration-restore\paperclip403-test-home\instances\default\worktrees\nightlamp-noc342-oracle'
 $SECRET_DIR = "$env:LOCALAPPDATA\hermes\nightlamp-turso"
@@ -28,7 +31,7 @@ Write-Host "Branch:   feat/noc-turso-zero-cost-storage" -ForegroundColor Gray
 Write-Host "Secret store: $SECRET_FILE (DPAPI-protected)" -ForegroundColor Gray
 
 # --- Step 1: Verify worktree, branch, and commit ------------------------------
-Write-Host "`n[1/6] Verifying worktree, branch, and commit..." -ForegroundColor Cyan
+Write-Host "`n[1/7] Verifying worktree, branch, and commit..." -ForegroundColor Cyan
 
 if (-not (Test-Path $WORKTREE)) {
     Write-Error "Worktree not found: $WORKTREE"
@@ -73,7 +76,7 @@ if ($status) {
 Write-Host "  Working tree clean" -ForegroundColor Green
 
 # --- Step 2: Install locked dependencies (before credentials) -----------------
-Write-Host "`n[2/6] Installing locked dependencies..." -ForegroundColor Cyan
+Write-Host "`n[2/7] Installing locked dependencies..." -ForegroundColor Cyan
 npm ci 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Error 'npm ci failed.'
@@ -83,7 +86,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host '  Locked dependencies installed' -ForegroundColor Green
 
 # --- Step 3: TypeScript compilation (before credentials) ----------------------
-Write-Host "`n[3/6] Verifying TypeScript compilation..." -ForegroundColor Cyan
+Write-Host "`n[3/7] Verifying TypeScript compilation..." -ForegroundColor Cyan
 npx tsc --noEmit 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Error 'TypeScript compilation failed.'
@@ -92,8 +95,39 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host '  TypeScript compilation: OK' -ForegroundColor Green
 
-# --- Step 4: Prompt for credentials -------------------------------------------
-Write-Host "`n[4/6] Enter Turso staging database credentials:" -ForegroundColor Cyan
+# --- Step 4: DPAPI round-trip test with dummy data ----------------------------
+Write-Host "`n[4/7] Running DPAPI encryption/decryption round-trip test..." -ForegroundColor Cyan
+
+function Encrypt-DpapiString([string] $plainText) {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($plainText)
+    $encrypted = [System.Security.Cryptography.ProtectedData]::Protect(
+        $bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser
+    )
+    return [Convert]::ToBase64String($encrypted)
+}
+
+function Decrypt-DpapiString([string] $base64Encrypted) {
+    $bytes = [Convert]::FromBase64String($base64Encrypted)
+    $decrypted = [System.Security.Cryptography.ProtectedData]::Unprotect(
+        $bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser
+    )
+    return [System.Text.Encoding]::UTF8.GetString($decrypted)
+}
+
+$dummyPlaintext = 'dpapi-round-trip-test-dummy-' + [Guid]::NewGuid().ToString()
+$dummyEncrypted = Encrypt-DpapiString $dummyPlaintext
+$dummyDecrypted = Decrypt-DpapiString $dummyEncrypted
+
+if ($dummyPlaintext -ne $dummyDecrypted) {
+    Write-Error 'DPAPI round-trip test failed: decrypted dummy data does not match original.'
+    Pop-Location
+    exit 1
+}
+Write-Host '  DPAPI round-trip test: PASS' -ForegroundColor Green
+Write-Host '  DPAPI assembly loaded and functional under CurrentUser scope' -ForegroundColor Green
+
+# --- Step 5: Prompt for credentials -------------------------------------------
+Write-Host "`n[5/7] Enter Turso staging database credentials:" -ForegroundColor Cyan
 
 $tursoUrl = Read-Host -Prompt 'TURSO_DATABASE_URL (e.g. libsql://nightlamp-staging-<org>.turso.io)'
 
@@ -119,8 +153,8 @@ if (-not ($tursoUrl.Contains('turso.io') -or $tursoUrl.Contains('turso.dev'))) {
 Write-Host 'TURSO_AUTH_TOKEN input is hidden (no characters will appear on screen).' -ForegroundColor Gray
 $secureToken = Read-Host -AsSecureString -Prompt 'TURSO_AUTH_TOKEN'
 
-# --- Step 5: Convert SecureString once, encrypt with DPAPI --------------------
-Write-Host "`n[5/6] Encrypting credentials with Windows DPAPI..." -ForegroundColor Cyan
+# --- Step 6: Convert SecureString once, encrypt with DPAPI --------------------
+Write-Host "`n[6/7] Encrypting credentials with Windows DPAPI..." -ForegroundColor Cyan
 
 if (-not (Test-Path $SECRET_DIR)) {
     New-Item -ItemType Directory -Path $SECRET_DIR -Force | Out-Null
@@ -135,15 +169,6 @@ $accessRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
 $acl.SetAccessRuleProtection($true, $false)
 $acl.SetAccessRule($accessRule)
 Set-Acl -Path $SECRET_DIR -AclObject $acl
-
-# Encrypt each credential separately with DPAPI (CurrentUser scope)
-function Encrypt-DpapiString([string] $plainText) {
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes($plainText)
-    $encrypted = [System.Security.Cryptography.ProtectedData]::Protect(
-        $bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser
-    )
-    return [Convert]::ToBase64String($encrypted)
-}
 
 # Convert SecureString to plaintext exactly once via a pinned BSTR pointer
 $bstrPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
@@ -183,16 +208,8 @@ Set-Acl -Path $SECRET_FILE -AclObject $fileAcl
 Write-Host "  Credentials encrypted and stored at: $SECRET_FILE" -ForegroundColor Green
 Write-Host "     DPAPI scope: CurrentUser (only your Windows account can decrypt)" -ForegroundColor Gray
 
-# --- Step 6: Decrypt and run verification -------------------------------------
-Write-Host "`n[6/6] Decrypting credentials and running verification..." -ForegroundColor Cyan
-
-function Decrypt-DpapiString([string] $base64Encrypted) {
-    $bytes = [Convert]::FromBase64String($base64Encrypted)
-    $decrypted = [System.Security.Cryptography.ProtectedData]::Unprotect(
-        $bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser
-    )
-    return [System.Text.Encoding]::UTF8.GetString($decrypted)
-}
+# --- Step 7: Decrypt and run verification -------------------------------------
+Write-Host "`n[7/7] Decrypting credentials and running verification..." -ForegroundColor Cyan
 
 $stored = Get-Content -Path $SECRET_FILE -Raw | ConvertFrom-Json
 $decryptedUrl = Decrypt-DpapiString $stored.urlEncrypted
