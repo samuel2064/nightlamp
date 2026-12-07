@@ -699,6 +699,7 @@ async function attemptStrategy(browser, role, identity, strategy) {
     finalPath: null,
     finalHost: null,
     finalQueryKeys: [],
+    navigationError: null,
     tokenObtained: false,
     reason: 'the attempt was never started',
     signInPageStatus: null,
@@ -731,7 +732,11 @@ async function attemptStrategy(browser, role, identity, strategy) {
     if (strategy.name === 'browser-password-sign-in') {
       attempt.signIn = await signInWithPassword(page, identity);
     } else if (strategy.name === 'bearer-header') {
-      await context.setExtraHTTPHeaders({ Authorization: `Bearer ${identity.token}` });
+      if (typeof context.setExtraHTTPHeaders === 'function') {
+        await context.setExtraHTTPHeaders({ Authorization: `Bearer ${identity.token}` });
+      } else {
+        await page.setExtraHTTPHeaders({ Authorization: `Bearer ${identity.token}` });
+      }
       attempt.extraHeaderUsed = 'authorization-bearer';
     } else {
       attempt.cookieNamesSet = await setSessionCookies(context, identity.token, suffix);
@@ -746,6 +751,7 @@ async function attemptStrategy(browser, role, identity, strategy) {
     attempt.navigationStatus = visited.entry.navigationStatus;
     attempt.finalPath = visited.entry.finalPath;
     attempt.finalHost = visited.entry.finalHost;
+    attempt.navigationError = visited.entry.navigationError;
     attempt.finalQueryKeys = visited.entry.finalQueryKeys;
     attempt.tokenObtained = signedInState.tokenObtained;
     attempt.reason = staticPrefix(signedInState.reason);
