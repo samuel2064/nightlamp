@@ -69,7 +69,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          persist-credentials: true
           fetch-depth: 1
 
       - name: Run the existing controlled identity verification
@@ -95,6 +95,10 @@ jobs:
             jq -r '"- run invalid: \(.identity.runInvalid // false)"' "$RESULT_FILE"
             jq -r '"- test team removed: \(.identity.testTeamRemoved // false)"' "$RESULT_FILE"
             jq -r '"- full matrix run: \(.identity.fullMatrixRun // false)"' "$RESULT_FILE"
+            jq -r '"- principal source: \(.identity.principalSource // "unknown")"' "$RESULT_FILE"
+            jq -r '"- no-team identity identified: \(.identity.noTeamIdentified // false)"' "$RESULT_FILE"
+            jq -r '"- member role: \(.identity.memberRole // "unknown")"' "$RESULT_FILE"
+            jq -r '.probes[]? | "- \(.ok|if . then "PASS" else "FAIL" end) \(.label): expected \(.expected|join("/")) got \(.status)"' "$RESULT_FILE"
           } >> "$GITHUB_STEP_SUMMARY"
           passed="$(jq -r '.probesPassed // 0' "$RESULT_FILE")"
           total="$(jq -r '.probesTotal // 0' "$RESULT_FILE")"
@@ -125,6 +129,31 @@ jobs:
             echo "::error::the controlled identity verification did not remove its test team"
             exit 1
           fi
+
+      - name: Publish the status-only regression report
+        if: always()
+        run: |
+          set -uo pipefail
+          if [ ! -f "$RESULT_FILE" ]; then
+            echo '{"error":"the verification script produced no report","valuesIncluded":false,"bodiesIncluded":false}' > /tmp/regression.json
+          else
+            cp "$RESULT_FILE" /tmp/regression.json
+          fi
+          node ops/guard-harness.js ops/verify-controlled-identities.js /tmp/regression.json || {
+            echo "::error::the regression report did not pass the identifier redaction guard, it is not published"
+            exit 1
+          }
+          git config user.name "nightlamp-ci"
+          git config user.email "ci@nightlamp.local"
+          git fetch --depth=1 origin "$REPORT_BRANCH" || true
+          if git rev-parse --verify FETCH_HEAD >/dev/null 2>&1; then
+            git checkout -B "$REPORT_BRANCH" FETCH_HEAD
+          fi
+          mkdir -p reports
+          cp /tmp/regression.json reports/controlled-identity-regression.json
+          git add reports/controlled-identity-regression.json
+          git commit -m "controlled identity regression report $GITHUB_RUN_ID" || true
+          git push origin "HEAD:$REPORT_BRANCH" || echo "::warning::the regression report could not be pushed"
 
   controlled-identity-baseline:
     name: Baseline for the shared controlled identity script on main
