@@ -356,12 +356,17 @@ async function revokeSession(userId) {
   const revoked = await clerkRequest('POST', `/sessions/${sessionData.sessionId}/revoke`, {});
   log(`POST revoke session for ${userId} -> HTTP ${revoked.status}`);
   const success = revoked.status === 204 || revoked.status === 200;
-  if (!success) {
-    const removed = await clerkRequest('DELETE', `/sessions/${sessionData.sessionId}`);
-    log(`DELETE session for ${userId} -> HTTP ${removed.status}`);
-    return removed.status === 204 || removed.status === 200;
+  if (success) {
+    userSessions.delete(userId);
+    return true;
   }
-  return success;
+  const removed = await clerkRequest('DELETE', `/sessions/${sessionData.sessionId}`);
+  log(`DELETE session for ${userId} -> HTTP ${removed.status}`);
+  if (removed.status === 204 || removed.status === 200) {
+    userSessions.delete(userId);
+    return true;
+  }
+  return false;
 }
 
 async function queryTeamMembership(token, userId) {
@@ -921,7 +926,7 @@ async function cleanupTestTeam(ownerToken, teamId) {
 async function revokeAllSessions() {
   log('--- Cleanup: Revoking all sessions ---');
   let revokedCount = 0;
-  for (const [userId, sessionData] of userSessions.entries()) {
+  for (const [userId, sessionData] of [...userSessions.entries()]) {
     const revoked = await clerkRequest('POST', `/sessions/${sessionData.sessionId}/revoke`, {});
     log(`POST revoke session -> HTTP ${revoked.status}`);
     if (!(revoked.status === 204 || revoked.status === 200)) {
@@ -931,6 +936,7 @@ async function revokeAllSessions() {
     if (revoked.status === 204 || revoked.status === 200) {
       revokedCount += 1;
     }
+    userSessions.delete(userId);
   }
   return revokedCount;
 }
