@@ -1,0 +1,430 @@
+{
+  "probes": [
+    {
+      "label": "controlled owner creates test team",
+      "expected": [
+        200,
+        201
+      ],
+      "status": 200,
+      "code": null,
+      "ok": true
+    },
+    {
+      "label": "the created team owner is bound to the authenticated token",
+      "expected": [
+        200,
+        201
+      ],
+      "status": 200,
+      "code": null,
+      "ok": true
+    },
+    {
+      "label": "a member cannot promote itself to owner",
+      "test": "self-promotion-to-owner",
+      "expected": [
+        403
+      ],
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true
+    },
+    {
+      "label": "a member cannot promote itself to admin",
+      "test": "self-promotion-to-admin",
+      "expected": [
+        403
+      ],
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true
+    },
+    {
+      "label": "a member cannot add another member",
+      "test": "member-add-member",
+      "expected": [
+        403
+      ],
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true
+    },
+    {
+      "label": "a member cannot remove itself",
+      "test": "member-remove-self",
+      "expected": [
+        403
+      ],
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true
+    },
+    {
+      "label": "a member cannot rewrite the team",
+      "test": "member-rewrite-team",
+      "expected": [
+        403
+      ],
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true
+    },
+    {
+      "label": "a member cannot delete the team",
+      "test": "member-delete-team",
+      "expected": [
+        403
+      ],
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true
+    },
+    {
+      "label": "a member cannot create an admin invitation",
+      "test": "member-create-admin-invitation",
+      "expected": [
+        403
+      ],
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true
+    },
+    {
+      "label": "a member cannot reach the admin endpoint",
+      "test": "member-admin-endpoint",
+      "expected": [
+        403
+      ],
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true
+    },
+    {
+      "label": "a member cannot reach a team it does not belong to",
+      "test": "unknown-team",
+      "expected": [
+        404
+      ],
+      "status": 404,
+      "ok": true
+    },
+    {
+      "label": "non-member-target",
+      "test": "non-member-target",
+      "expected": [
+        403
+      ],
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true
+    },
+    {
+      "label": "the owner gets a truthful 404 for a target that does not exist",
+      "test": "owner-non-member-target",
+      "expected": [
+        404
+      ],
+      "status": 404,
+      "ok": true
+    },
+    {
+      "label": "the member role persists after the attempts",
+      "test": "member-role-persists",
+      "expected": [
+        "member"
+      ],
+      "status": 200,
+      "code": "member",
+      "ok": true
+    },
+    {
+      "label": "approving an unknown run does not claim success",
+      "test": "approve-unknown-run",
+      "expected": [
+        400,
+        404
+      ],
+      "status": 400,
+      "ok": true
+    },
+    {
+      "label": "rejecting an unknown run does not claim success",
+      "test": "reject-unknown-run",
+      "expected": [
+        400,
+        404
+      ],
+      "status": 400,
+      "ok": true
+    },
+    {
+      "label": "retrying an unknown run does not claim success",
+      "test": "retry-unknown-run",
+      "expected": [
+        400,
+        404
+      ],
+      "status": 400,
+      "ok": true
+    },
+    {
+      "label": "an unknown action is rejected without claiming success",
+      "test": "unknown-action-rejected",
+      "expected": [
+        400,
+        404
+      ],
+      "status": 400,
+      "ok": true
+    },
+    {
+      "label": "a signed-in team-member can list the events",
+      "expected": [
+        200
+      ],
+      "expectedStatusUsed": 200,
+      "status": 200,
+      "code": null,
+      "ok": true,
+      "foreignRows": 0,
+      "ownRows": 0,
+      "personalRows": 0,
+      "isNoTeamUser": false,
+      "contractMismatch": false
+    },
+    {
+      "label": "a signed-in team-member can list the remediation runs",
+      "expected": [
+        200
+      ],
+      "expectedStatusUsed": 200,
+      "status": 200,
+      "code": null,
+      "ok": true,
+      "foreignRows": 0,
+      "ownRows": 0,
+      "personalRows": 0,
+      "isNoTeamUser": false,
+      "contractMismatch": false
+    },
+    {
+      "label": "acknowledging an event that does not exist answers 404 for team-member",
+      "expected": [
+        404
+      ],
+      "status": 404,
+      "code": null,
+      "ok": true
+    },
+    {
+      "label": "a signed-in team-member can list the events",
+      "expected": [
+        200
+      ],
+      "expectedStatusUsed": 200,
+      "status": 200,
+      "code": null,
+      "ok": true,
+      "foreignRows": 0,
+      "ownRows": 0,
+      "personalRows": 0,
+      "isNoTeamUser": false,
+      "contractMismatch": false
+    },
+    {
+      "label": "a signed-in team-member can list the remediation runs",
+      "expected": [
+        200
+      ],
+      "expectedStatusUsed": 200,
+      "status": 200,
+      "code": null,
+      "ok": true,
+      "foreignRows": 0,
+      "ownRows": 0,
+      "personalRows": 0,
+      "isNoTeamUser": false,
+      "contractMismatch": false
+    },
+    {
+      "label": "acknowledging an event that does not exist answers 404 for team-member",
+      "expected": [
+        404
+      ],
+      "status": 404,
+      "code": null,
+      "ok": true
+    },
+    {
+      "label": "a signed-in no-team can list the events",
+      "expected": [
+        403
+      ],
+      "expectedStatusUsed": 403,
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true,
+      "foreignRows": 0,
+      "ownRows": 0,
+      "personalRows": 0,
+      "isNoTeamUser": true,
+      "contractMismatch": false
+    },
+    {
+      "label": "a signed-in no-team can list the remediation runs",
+      "expected": [
+        403
+      ],
+      "expectedStatusUsed": 403,
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true,
+      "foreignRows": 0,
+      "ownRows": 0,
+      "personalRows": 0,
+      "isNoTeamUser": true,
+      "contractMismatch": false
+    },
+    {
+      "label": "acknowledging an event that does not exist answers 404 for no-team",
+      "expected": [
+        404
+      ],
+      "status": 404,
+      "code": null,
+      "ok": true
+    }
+  ],
+  "identity": {
+    "frontendHasClerkSecret": true,
+    "frontendHasPublishableKey": true,
+    "existingUserCount": 5,
+    "ownerIdentified": true,
+    "memberIdentified": true,
+    "noTeamIdentified": true,
+    "principalSource": "fresh-per-run",
+    "controlledOwnerCreated": true,
+    "controlledOwnerUsed": true,
+    "controlledMemberCreated": true,
+    "controlledNoTeamCreated": true,
+    "memberIsMember": true,
+    "memberIsOwner": false,
+    "testTeamCreated": true,
+    "teamOwnerBoundToToken": true,
+    "memberAddedToTestTeam": true,
+    "memberJoinedViaInvitation": false,
+    "memberRole": "member",
+    "fullMatrixRun": true,
+    "privilegeProbesRun": 16,
+    "privilegeProbesPassed": 16,
+    "testTeamRemoved": true,
+    "controlledOwnerDeleted": true,
+    "controlledMemberDeleted": true,
+    "controlledNoTeamDeleted": true,
+    "noTeamExpectedStatus": 403,
+    "contractMismatches": 0,
+    "runInvalid": false,
+    "runInvalidReason": "no restart detected"
+  },
+  "diagnostics": [
+    "Initial health check: HTTP 200 (uptimeSeconds: 11510s, bootId: 1796656015998-s51yoxrb)",
+    "GET the frontend environment variables -> HTTP 200",
+    "the frontend publishable key belongs to the Clerk instance: capable-goldfish-98.clerk.accounts.dev",
+    "GET the Clerk users -> HTTP 200",
+    "Found 5 existing Clerk users (count only; the identities themselves are never logged or used)",
+    "The instance holds 5 pre-existing Clerk users; they are reported for context and are never used as principals, never given a session and never revoked.",
+    "POST create controlled owner user with a verified address -> HTTP 422, retrying without the verified flag",
+    "POST create controlled owner user -> HTTP 200",
+    "Created controlled owner",
+    "POST a session for controlled-owner -> HTTP 200",
+    "POST a session token for controlled-owner -> HTTP 200",
+    "  Token minted successfully for controlled-owner",
+    "  Ensuring user <clerk-user> exists in Nightlamp database...",
+    "  GET /api/teams for sync -> HTTP 200",
+    "  the identity has access to 0 team(s)",
+    "POST create controlled member user with a verified address -> HTTP 422, retrying without the verified flag",
+    "POST create controlled member user -> HTTP 200",
+    "Created controlled member",
+    "POST a session for controlled-member -> HTTP 200",
+    "POST a session token for controlled-member -> HTTP 200",
+    "  Token minted successfully for controlled-member",
+    "  Ensuring user <clerk-user> exists in Nightlamp database...",
+    "  GET /api/teams for sync -> HTTP 200",
+    "  the identity has access to 0 team(s)",
+    "POST create controlled noteam user with a verified address -> HTTP 422, retrying without the verified flag",
+    "POST create controlled noteam user -> HTTP 200",
+    "Created controlled noteam",
+    "POST a session for controlled-noteam -> HTTP 200",
+    "POST a session token for controlled-noteam -> HTTP 200",
+    "  Token minted successfully for controlled-noteam",
+    "  Ensuring user <clerk-user> exists in Nightlamp database...",
+    "  GET /api/teams for sync -> HTTP 200",
+    "  the identity has access to 0 team(s)",
+    "Fresh controlled owner identified: <clerk-user>",
+    "Fresh controlled member identified: <clerk-user>",
+    "Fresh controlled identity without a team identified: <clerk-user>",
+    "Created test team: <id> (controlled-test-mxdlgeql-8ta7iy)",
+    "The server bound the team owner to the authenticated token: yes",
+    "Added the member identity as member to the test team",
+    "  the identity has access to 1 team(s)",
+    "    a team the identity can reach: <id> (controlled-test-mxdlgeql-8ta7iy)",
+    "  the identity has access to 1 team(s)",
+    "    a team the identity can reach: <id> (controlled-test-mxdlgeql-8ta7iy)",
+    "--- NOC-280: Self-promotion attempt ---",
+    "Self-promotion to owner: 403 PASS",
+    "Self-promotion to admin: 403 PASS",
+    "--- NOC-280: Member add/remove members ---",
+    "Member add member: 403 PASS",
+    "Member remove self: 403 PASS",
+    "--- NOC-280: Member rewrite/delete team ---",
+    "Member rewrite team: 403 PASS",
+    "Member delete team: 403 PASS",
+    "--- NOC-280: Member create privileged invitation ---",
+    "Member create admin invitation: 403 PASS",
+    "--- NOC-280: Admin endpoint ---",
+    "Member admin endpoint: 403 PASS",
+    "--- NOC-280: Unknown team ---",
+    "Unknown team: 404 PASS",
+    "--- NOC-280: Non-member role target ---",
+    "Non-member target: 403 PASS",
+    "--- NOC-280: Owner target that does not exist ---",
+    "Owner target that does not exist: 404 PASS",
+    "Member role persists as: member PASS",
+    "--- NOC-274: Owner/admin approval reaches truthful terminal result ---",
+    "Approve unknown run: 400 PASS",
+    "Reject unknown run: 400 PASS",
+    "Retry unknown run: 400 PASS",
+    "Unknown action rejected: 400 PASS",
+    "PASS a signed-in team-member can list the events expected 200 got 200",
+    "PASS a signed-in team-member can list the remediation runs expected 200 got 200",
+    "PASS acknowledging an event that does not exist answers 404 for team-member expected 404 got 404",
+    "PASS a signed-in team-member can list the events expected 200 got 200",
+    "PASS a signed-in team-member can list the remediation runs expected 200 got 200",
+    "PASS acknowledging an event that does not exist answers 404 for team-member expected 404 got 404",
+    "PASS a signed-in no-team can list the events expected 403 got 403 FORBIDDEN",
+    "PASS a signed-in no-team can list the remediation runs expected 403 got 403 FORBIDDEN",
+    "PASS acknowledging an event that does not exist answers 404 for no-team expected 404 got 404",
+    "--- Cleanup: Removing the controlled test team ---",
+    "POST revoke session for <clerk-user> -> HTTP 200",
+    "POST a session for owner-cleanup -> HTTP 200",
+    "POST a session token for owner-cleanup -> HTTP 200",
+    "  Token minted successfully for owner-cleanup",
+    "--- Cleanup: Removing test team ---",
+    "DELETE team <id> -> HTTP 200",
+    "Test team removed successfully",
+    "POST revoke session for <clerk-user> -> HTTP 200",
+    "DELETE controlled principal user -> HTTP 200",
+    "POST revoke session for <clerk-user> -> HTTP 200",
+    "DELETE controlled principal user -> HTTP 200",
+    "POST revoke session for <clerk-user> -> HTTP 200",
+    "DELETE controlled principal user -> HTTP 200",
+    "Final health check: HTTP 200 (uptimeSeconds: 11516s, bootId: 1796656015998-s51yoxrb)",
+    "--- Cleanup: Revoking all sessions ---",
+    "Run validity: no restart detected"
+  ],
+  "valuesIncluded": false,
+  "bodiesIncluded": false,
+  "probesPassed": 27,
+  "probesTotal": 27
+}
