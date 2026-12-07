@@ -560,6 +560,7 @@ export async function initializeTursoSchema(adapter: TursoAdapter): Promise<void
   // Add team_id columns to legacy tables (tenant isolation migration equivalent)
   const tenantTables = [
     'checks', 'check_results', 'failure_events', 'playbook_entries',
+    'playbook_executions',
     'dependencies', 'dependency_updates', 'customers', 'subscriptions',
     'remediation_log', 'remediation_runs', 'remediation_policies',
     'alert_channels', 'alert_rules', 'onboarding_sessions', 'x_scheduled_posts',

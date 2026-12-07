@@ -82,7 +82,7 @@ async function main() {
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.once('listening', () => resolve());
-    server.listen(testPort, '127.0.0.1');
+    // startApiServer already calls server.listen() internally
   });
   console.log(`  ✅ API server listening on port ${testPort}`);
 
@@ -400,8 +400,6 @@ async function main() {
   assert.strictEqual(persistedEvent.acknowledged, 1);
   console.log('  ✅ Data persists across connection restart (remote Turso)');
 
-  await connection2.close();
-
   // ── 13. Backup and restoration ──────────────────────────────────────────
   console.log('\n💾 Backup and restoration:');
 
@@ -457,29 +455,29 @@ async function main() {
 
   // Create a test customer with Stripe test-mode-like fixtures
   const billingCustomerId = `cust-billing-${Date.now()}`;
-  await (connection.db as any).run(
+  await (connection2.db as any).run(
     'INSERT INTO customers (id, stripe_customer_id, email, name) VALUES (?, ?, ?, ?)',
     [billingCustomerId, 'cus_test_12345', 'billing@example.com', 'Billing Test Customer']
   );
 
-  await (connection.db as any).run(
+  await (connection2.db as any).run(
     'INSERT INTO subscriptions (id, customer_id, stripe_subscription_id, plan_tier, status) VALUES (?, ?, ?, ?, ?)',
     [`sub-billing-${Date.now()}`, billingCustomerId, 'sub_test_12345', 'advanced', 'trialing']
   );
 
-  await (connection.db as any).run(
+  await (connection2.db as any).run(
     'INSERT INTO usage_records (id, customer_id, metric, value, recorded_at) VALUES (?, ?, ?, ?, ?)',
     [`usage-${Date.now()}`, billingCustomerId, 'api_calls', 1500, new Date().toISOString()]
   );
 
-  const billingRecord = await (connection.db as any).prepare(
+  const billingRecord = await (connection2.db as any).prepare(
     'SELECT c.id, c.email, s.plan_tier, s.status FROM customers c JOIN subscriptions s ON s.customer_id = c.id WHERE c.id = ?'
   ).get(billingCustomerId);
   assert.strictEqual(billingRecord.email, 'billing@example.com');
   assert.strictEqual(billingRecord.plan_tier, 'advanced');
   console.log('  ✅ Billing records created and queryable');
 
-  const usage = await (connection.db as any).prepare(
+  const usage = await (connection2.db as any).prepare(
     'SELECT metric, value FROM usage_records WHERE customer_id = ? ORDER BY recorded_at DESC LIMIT 1'
   ).get(billingCustomerId);
   assert.strictEqual(usage.metric, 'api_calls');
