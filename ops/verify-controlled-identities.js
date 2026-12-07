@@ -191,14 +191,15 @@ async function createControlledUser(label) {
   const lastName = label.charAt(0).toUpperCase() + label.slice(1);
 
   let createResponse = await clerkRequest('POST', '/users', {
-    email_address: [email],
+    email_addresses: [{ email_address: email, verified: true }],
     password,
     first_name: firstName,
     last_name: lastName,
   });
+  report.identity.controlledUserCreateStatus = createResponse.status;
 
   if (createResponse.status < 200 || createResponse.status >= 300 || !createResponse.body || !createResponse.body.id) {
-    log(`POST create controlled ${label} user -> HTTP ${createResponse.status}, retrying with the password requirement skipped`);
+    log(`POST create controlled ${label} user with a verified address -> HTTP ${createResponse.status}, retrying without the verified flag`);
     createResponse = await clerkRequest('POST', '/users', {
       email_address: [email],
       password,
@@ -207,6 +208,7 @@ async function createControlledUser(label) {
       skip_password_requirement: true,
       skip_password_confirmation: true,
     });
+    report.identity.controlledUserCreateStatus = createResponse.status;
   }
 
   log(`POST create controlled ${label} user -> HTTP ${createResponse.status}`);
