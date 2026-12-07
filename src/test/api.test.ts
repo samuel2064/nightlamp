@@ -31,6 +31,8 @@ describe('API Server', () => {
       ['f-api-1', 'c1', 'expired_token', 'critical', 'Token expired', 'desc']);
     db.run('INSERT INTO failure_events (id, check_id, failure_type, severity, title, description) VALUES (?, ?, ?, ?, ?, ?)',
       ['f-api-2', 'c1', 'rate_limit_shift', 'warning', 'Rate limited', 'desc']);
+    db.run('INSERT INTO checks (id, team_id, name, source, config, enabled) VALUES (?, ?, ?, ?, ?, ?)',
+      ['c1', 'api-team', 'API Check', 'http', '{}', 1]);
     db.run('INSERT INTO check_results (id, check_id, status, summary) VALUES (?, ?, ?, ?)',
       ['r-api-1', 'c1', 'pass', 'All good']);
     db.run('INSERT INTO playbook_entries (id, failure_type, title, body) VALUES (?, ?, ?, ?)',
@@ -69,6 +71,26 @@ describe('API Server', () => {
     const res = await (await fetch(`http://127.0.0.1:${port}/api/events?type=rate_limit_shift`)).json() as any;
     assert.strictEqual(res.count, 1);
     assert.strictEqual(res.events[0].failureType, 'rate_limit_shift');
+  });
+
+  // Regression test for NOC-221: incidents SQL query missing comma caused 500.
+  // GET /api/incidents must return 200 with tenant-scoped results.
+  it('GET /api/incidents returns 200 with tenant-scoped failure events', async () => {
+    const res = await (await fetch(`http://127.0.0.1:${port}/api/incidents`)).json() as any;
+    assert.strictEqual(res.count, 2);
+    assert.ok(res.incidents.some((e: any) => e.failureType === 'expired_token'));
+    assert.ok(res.incidents.some((e: any) => e.failureType === 'rate_limit_shift'));
+    assert.ok(res.incidents.every((e: any) => e.acknowledged === false));
+  });
+
+  it('GET /api/incidents?status=acknowledged filters by status', async () => {
+    const res = await (await fetch(`http://127.0.0.1:${port}/api/incidents?status=acknowledged`)).json() as any;
+    assert.strictEqual(res.count, 0);
+  });
+
+  it('GET /api/incidents?status=unacknowledged filters by status', async () => {
+    const res = await (await fetch(`http://127.0.0.1:${port}/api/incidents?status=unacknowledged`)).json() as any;
+    assert.strictEqual(res.count, 2);
   });
 
   it('GET /api/check-results returns results', async () => {
