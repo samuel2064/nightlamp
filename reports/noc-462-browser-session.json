@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-07T07:40:27.937Z",
+  "generatedAt": "2026-12-07T07:45:15.596Z",
   "frontendUrl": "https://nightlamp-frontend.onrender.com",
   "backendUrl": "https://nightlamp-api.onrender.com",
-  "runId": "47773675219",
+  "runId": "47774342636",
   "spike": {
     "status": "failed",
     "stage": "browser-session",
@@ -46,7 +46,7 @@
         "sessionCookieClearedByServer": null,
         "clerkFailures": [
           {
-            "path": "/v1/client/sign_ins/sia_3N8Wb63hvU6C48a4eyjMmYIh0hy/attempt_first_factor",
+            "path": "/v1/client/sign_ins/sia_3N8XCPdcpugZMHXvFaCUVcz5cnw/attempt_second_factor",
             "status": 422,
             "codes": [
               "form_param_nil"
@@ -61,13 +61,11 @@
           "Failed to load resource"
         ],
         "signIn": {
-          "completed": true,
-          "stage": "submitted",
-          "detail": "the sign-in form was submitted (pressed enter in the password field) and the browser ended on /sign-in/factor-one",
-          "visibleMessages": [
-            "Enter password."
-          ],
-          "bodyExcerpt": "Enter your password Enter the password associated with your account <email> Password Forgot password? Enter password. Enter password. Contin"
+          "completed": false,
+          "stage": "factor-two",
+          "detail": "the sign-in remained on the factor-two step (clicked:the primary control)",
+          "visibleMessages": [],
+          "bodyExcerpt": "Check your email to continue to nightlamp <email> Enter code. Enter code. Didn't receive a code? Resend (17) You're signing in from a new de"
         }
       },
       {
@@ -219,7 +217,7 @@
           "sessionCookieClearedByServer": null,
           "clerkFailures": [
             {
-              "path": "/v1/client/sign_ins/sia_3N8Wb63hvU6C48a4eyjMmYIh0hy/attempt_first_factor",
+              "path": "/v1/client/sign_ins/sia_3N8XCPdcpugZMHXvFaCUVcz5cnw/attempt_second_factor",
               "status": 422,
               "codes": [
                 "form_param_nil"
@@ -234,13 +232,11 @@
             "Failed to load resource"
           ],
           "signIn": {
-            "completed": true,
-            "stage": "submitted",
-            "detail": "the sign-in form was submitted (pressed enter in the password field) and the browser ended on /sign-in/factor-one",
-            "visibleMessages": [
-              "Enter password."
-            ],
-            "bodyExcerpt": "Enter your password Enter the password associated with your account <email> Password Forgot password? Enter password. Enter password. Contin"
+            "completed": false,
+            "stage": "factor-two",
+            "detail": "the sign-in remained on the factor-two step (clicked:the primary control)",
+            "visibleMessages": [],
+            "bodyExcerpt": "Check your email to continue to nightlamp <email> Enter code. Enter code. Didn't receive a code? Resend (17) You're signing in from a new de"
           }
         },
         {
