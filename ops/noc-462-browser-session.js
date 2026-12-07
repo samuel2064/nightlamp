@@ -220,7 +220,7 @@ async function handleResponse(response, sink) {
       codes = [];
     }
     if (status >= 400 || codes.length > 0 || clerkStatus) {
-      sink.clerkFailures.push({ path: parsed.pathname, status, codes, clerkStatus });
+      sink.clerkFailures.push({ path: scrub(parsed.pathname), status, codes, clerkStatus });
     }
   }
 }
@@ -979,6 +979,8 @@ async function run() {
     sessionTokenHasOaz: Boolean(ownerSession.claims && ownerSession.claims.oaz),
     sessionTokenHasSid: Boolean(ownerSession.claims && ownerSession.claims.sid),
     sessionTokenHasSub: Boolean(ownerSession.claims && ownerSession.claims.sub),
+    controlledUserCreateStatus: controlled.report.identity.controlledUserCreateStatus || null,
+    controlledPasswordSetStatus: controlled.report.identity.controlledPasswordSetStatus || null,
   };
 
   const identitiesWithTokens = [
