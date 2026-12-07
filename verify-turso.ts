@@ -457,12 +457,12 @@ async function main() {
   const billingCustomerId = `cust-billing-${Date.now()}`;
   await (connection2.db as any).run(
     'INSERT INTO customers (id, stripe_customer_id, email, name) VALUES (?, ?, ?, ?)',
-    [billingCustomerId, 'cus_test_12345', 'billing@example.com', 'Billing Test Customer']
+    [billingCustomerId, 'cus_test_' + billingCustomerId, 'billing@example.com', 'Billing Test Customer']
   );
 
   await (connection2.db as any).run(
     'INSERT INTO subscriptions (id, customer_id, stripe_subscription_id, plan_tier, status) VALUES (?, ?, ?, ?, ?)',
-    [`sub-billing-${Date.now()}`, billingCustomerId, 'sub_test_12345', 'advanced', 'trialing']
+    [`sub-billing-${Date.now()}`, billingCustomerId, 'sub_test_' + billingCustomerId, 'advanced', 'trialing']
   );
 
   await (connection2.db as any).run(

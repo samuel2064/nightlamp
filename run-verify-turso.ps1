@@ -15,7 +15,7 @@ $ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Security
 
 # --- Paths --------------------------------------------------------------------
-$WORKTREE = 'D:\paperclip-pre-migration-restore\paperclip403-test-home\instances\default\worktrees\nightlamp-noc342-oracle'
+$WORKTREE = 'D:\paperclip-pre-migration-restore\paperclip403-test-home\instances\default\nightlamp-noc342-worktree'
 $SECRET_FILE = "$env:LOCALAPPDATA\hermes\nightlamp-turso\credentials.dpa"
 $VERIFY_SCRIPT = "$WORKTREE\verify-turso.ts"
 
