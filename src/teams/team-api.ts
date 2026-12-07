@@ -167,22 +167,29 @@ export class TeamApi {
         }
         const ownerId = auth.userId;
         const id = uuidv4();
-        this.db.run(
-          'INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, ?)',
-          [id, name, slug, ownerId, plan || 'free']
-        );
+        this.db.exec('BEGIN TRANSACTION');
+        try {
+          this.db.run(
+            'INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, ?)',
+            [id, name, slug, ownerId, plan || 'free']
+          );
 
-        const workspaceId = uuidv4();
-        this.db.run(
-          'INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)',
-          [workspaceId, id]
-        );
+          const workspaceId = uuidv4();
+          this.db.run(
+            'INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)',
+            [workspaceId, id]
+          );
 
-        const membershipId = uuidv4();
-        this.db.run(
-          'INSERT INTO memberships (id, team_id, user_id, role) VALUES (?, ?, ?, ?)',
-          [membershipId, id, ownerId, 'owner']
-        );
+          const membershipId = uuidv4();
+          this.db.run(
+            'INSERT INTO memberships (id, team_id, user_id, role) VALUES (?, ?, ?, ?)',
+            [membershipId, id, ownerId, 'owner']
+          );
+          this.db.exec('COMMIT');
+        } catch (err: any) {
+          this.db.exec('ROLLBACK');
+          throw err;
+        }
 
         res.end(JSON.stringify({ success: true, id, name, slug, ownerId, plan: plan || 'free' }));
       } catch (err: any) {
@@ -574,11 +581,18 @@ export class TeamApi {
     }
 
     const membershipId = uuidv4();
-    this.db.run(
-      'INSERT INTO memberships (id, team_id, user_id, role) VALUES (?, ?, ?, ?)',
-      [membershipId, teamId, auth.userId, role]
-    );
-    this.db.run('DELETE FROM invitations WHERE id = ?', [invitationId]);
+    this.db.exec('BEGIN TRANSACTION');
+    try {
+      this.db.run(
+        'INSERT INTO memberships (id, team_id, user_id, role) VALUES (?, ?, ?, ?)',
+        [membershipId, teamId, auth.userId, role]
+      );
+      this.db.run('DELETE FROM invitations WHERE id = ?', [invitationId]);
+      this.db.exec('COMMIT');
+    } catch (err: any) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
 
     res.end(JSON.stringify({ success: true, teamId, userId: auth.userId, role }));
   }
