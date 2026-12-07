@@ -42,6 +42,7 @@ function scrub(value) {
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>')
     .replace(/user_[A-Za-z0-9]+/g, '<clerk-user>')
     .replace(/sess_[A-Za-z0-9]+/g, '<clerk-session>')
+    .replace(/sia_[A-Za-z0-9]+/g, '<sign-in-attempt>')
     .replace(/org_[A-Za-z0-9]+/g, '<clerk-org>')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
     .replace(/controlled-[a-z]+-\d+/g, '<controlled>')
@@ -590,6 +591,23 @@ async function fillField(page, selector, value) {
   return { filled: false, length: 0 };
 }
 
+async function clickResendControl(page) {
+  const handles = await page.$$('button, a');
+  for (const handle of handles) {
+    const text = await handle.evaluate((element) => (element.textContent || '').trim());
+    if (/resend/i.test(text)) {
+      try {
+        await handle.click();
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        return `clicked:${text.slice(0, 40)}`;
+      } catch (error) {
+        return 'the resend control could not be clicked';
+      }
+    }
+  }
+  return 'no resend control was rendered';
+}
+
 async function signInWithPassword(page, identity) {
   await page.goto(`${frontendUrl}/sign-in`, { waitUntil: 'domcontentloaded', timeout: routeTimeoutMs });
   await new Promise((resolve) => setTimeout(resolve, settleMs + 2000));
@@ -633,12 +651,15 @@ async function signInWithPassword(page, identity) {
   }
 
   if (path.includes('factor-two')) {
+    const resend = await clickResendControl(page);
+    const afterResend = await readVisibleMessages(page);
     return {
       completed: false,
       stage: 'factor-two',
       detail: `the sign-in remained on the factor-two step (${submitResult})`,
-      visibleMessages: visible.messages.map(staticPrefix),
-      bodyExcerpt: staticPrefix(visible.bodyExcerpt),
+      codeDeliveryAttempt: resend,
+      visibleMessages: afterResend.messages.map(staticPrefix),
+      bodyExcerpt: staticPrefix(afterResend.bodyExcerpt),
     };
   }
 
@@ -687,6 +708,8 @@ async function attemptStrategy(browser, role, identity, strategy) {
     cookieNamesSet: [],
     suffixDiscovered: false,
     sessionCookieClearedByServer: null,
+    extraHeaderUsed: null,
+    serverRenderedProtectedRoute: null,
     clerkFailures: [],
     apiFailures: [],
     trpcErrorCodes: [],
@@ -707,6 +730,9 @@ async function attemptStrategy(browser, role, identity, strategy) {
 
     if (strategy.name === 'browser-password-sign-in') {
       attempt.signIn = await signInWithPassword(page, identity);
+    } else if (strategy.name === 'bearer-header') {
+      await context.setExtraHTTPHeaders({ Authorization: `Bearer ${identity.token}` });
+      attempt.extraHeaderUsed = 'authorization-bearer';
     } else {
       attempt.cookieNamesSet = await setSessionCookies(context, identity.token, suffix);
       if (strategy.name === 'session-cookie-refreshed-client-uat') {
@@ -734,6 +760,8 @@ async function attemptStrategy(browser, role, identity, strategy) {
       attempt.sessionCookieClearedByServer = !attempt.cookieNamesAfter.includes('__session');
     }
 
+    attempt.serverRenderedProtectedRoute = visited.entry.navigationStatus === 200
+      && visited.entry.finalPath === '/dashboard';
     attempt.signedIn = Boolean(signedInState.tokenObtained)
       && visited.entry.navigationStatus === 200
       && visited.entry.finalPath === '/dashboard';
@@ -755,6 +783,7 @@ async function establishSession(browser, role, identity) {
     { name: 'browser-password-sign-in' },
     { name: 'session-cookie' },
     { name: 'session-cookie-refreshed-client-uat' },
+    { name: 'bearer-header' },
   ];
 
   const attempts = [];
