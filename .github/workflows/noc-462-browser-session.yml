@@ -15,6 +15,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: noc-462-browser-session
+  cancel-in-progress: false
+
 env:
   RENDER_API: https://api.render.com/v1
   CLERK_API: https://api.clerk.com/v1
@@ -115,7 +119,7 @@ jobs:
 
   controlled-identity-baseline:
     name: Baseline for the shared controlled identity script on main
-    needs: guard-checks
+    needs: [guard-checks, controlled-identity-regression]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
