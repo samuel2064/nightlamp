@@ -155,9 +155,95 @@ jobs:
           git commit -m "controlled identity regression report $GITHUB_RUN_ID" || true
           git push origin "HEAD:$REPORT_BRANCH" || echo "::warning::the regression report could not be pushed"
 
+  controlled-identity-concurrency:
+    name: Two concurrent runs of the shared controlled identity script
+    needs: [guard-checks, controlled-identity-regression]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      FRONTEND_SERVICE_ID: ${{ secrets.RENDER_FRONTEND_SERVICE_ID }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+          fetch-depth: 1
+
+      - name: Run two verifications at the same time against the same instance
+        id: concurrency
+        run: |
+          set +e
+          RESULT_FILE=/tmp/controlled-identity-concurrency-a.json node ops/verify-controlled-identities.js &
+          first=$!
+          RESULT_FILE=/tmp/controlled-identity-concurrency-b.json node ops/verify-controlled-identities.js &
+          second=$!
+          wait $first; code_first=$?
+          wait $second; code_second=$?
+          set -e
+          echo "first_exit_code=$code_first" >> "$GITHUB_OUTPUT"
+          echo "second_exit_code=$code_second" >> "$GITHUB_OUTPUT"
+          echo "the two concurrent verifications exited with $code_first and $code_second"
+
+      - name: Check that both concurrent runs passed
+        run: |
+          set -euo pipefail
+          for letter in a b; do
+            file="/tmp/controlled-identity-concurrency-$letter.json"
+            test -f "$file" || { echo "::error::the concurrent run $letter produced no report"; exit 1; }
+            node ops/guard-harness.js ops/verify-controlled-identities.js "$file"
+            passed="$(jq -r '.probesPassed // 0' "$file")"
+            total="$(jq -r '.probesTotal // 0' "$file")"
+            mismatches="$(jq -r '.identity.contractMismatches // 0' "$file")"
+            invalid="$(jq -r '.identity.runInvalid // false' "$file")"
+            removed="$(jq -r '.identity.testTeamRemoved // false' "$file")"
+            source="$(jq -r '.identity.principalSource // "unknown"' "$file")"
+            echo "::notice::the concurrent run $letter reports $passed/$total probes, contract mismatches $mismatches, run invalid $invalid, team removed $removed, principal source $source"
+            jq -r '.probes[]? | select(.ok == false) | "::error::the concurrent run '"$letter"' has a failing probe: \(.label) expected \(.expected|join("/")) got \(.status)"' "$file" || true
+            if [ "$passed" != "$total" ] || [ "$total" = "0" ]; then
+              echo "::error::the concurrent run $letter did not pass every probe"
+              exit 1
+            fi
+            if [ "$mismatches" != "0" ] || [ "$invalid" != "false" ] || [ "$removed" != "true" ]; then
+              echo "::error::the concurrent run $letter reported a contract mismatch, an invalid run or a team it did not remove"
+              exit 1
+            fi
+          done
+          first="${{ steps.concurrency.outputs.first_exit_code }}"
+          second="${{ steps.concurrency.outputs.second_exit_code }}"
+          if [ "$first" != "0" ] || [ "$second" != "0" ]; then
+            echo "::error::the concurrent runs exited with $first and $second"
+            exit 1
+          fi
+
+      - name: Publish the status-only concurrent run reports
+        if: always()
+        run: |
+          set -uo pipefail
+          git config user.name "nightlamp-ci"
+          git config user.email "ci@nightlamp.local"
+          git fetch --depth=1 origin "$REPORT_BRANCH" || true
+          if git rev-parse --verify FETCH_HEAD >/dev/null 2>&1; then
+            git checkout -B "$REPORT_BRANCH" FETCH_HEAD
+          fi
+          mkdir -p reports
+          for letter in a b; do
+            source_file="/tmp/controlled-identity-concurrency-$letter.json"
+            if [ -f "$source_file" ]; then
+              node ops/guard-harness.js ops/verify-controlled-identities.js "$source_file" || {
+                echo "::error::the concurrent run $letter report did not pass the identifier redaction guard, it is not published"
+                exit 1
+              }
+              cp "$source_file" "reports/controlled-identity-concurrency-$letter.json"
+            fi
+          done
+          git add reports/controlled-identity-concurrency-*.json || true
+          git commit -m "controlled identity concurrent run reports $GITHUB_RUN_ID" || true
+          git push origin "HEAD:$REPORT_BRANCH" || echo "::warning::the concurrent run reports could not be pushed"
+
   controlled-identity-baseline:
     name: Baseline for the shared controlled identity script on main
-    needs: [guard-checks, controlled-identity-regression]
+    needs: [guard-checks, controlled-identity-regression, controlled-identity-concurrency]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
