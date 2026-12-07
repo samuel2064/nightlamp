@@ -184,11 +184,11 @@ async function enumerateClerkUsers() {
   return existingUsers;
 }
 
-async function createControlledOwner() {
-  const email = `controlled-owner-${Date.now()}@${emailDomain}`;
+async function createControlledUser(label) {
+  const email = `controlled-${label}-${Date.now()}@${emailDomain}`;
   const password = 'controlled-verification-' + Date.now();
   const firstName = 'Controlled';
-  const lastName = 'Owner';
+  const lastName = label.charAt(0).toUpperCase() + label.slice(1);
   
   const createResponse = await clerkRequest('POST', '/users', {
     email_address: [email],
@@ -199,18 +199,25 @@ async function createControlledOwner() {
     skip_password_confirmation: true,
   });
   
-  log(`POST create controlled owner user -> HTTP ${createResponse.status}`);
+  log(`POST create controlled ${label} user -> HTTP ${createResponse.status}`);
   if (createResponse.status < 200 || createResponse.status >= 300 || !createResponse.body || !createResponse.body.id) {
-    log(`  Failed to create controlled owner: ${createResponse.status}`);
+    log(`  Failed to create controlled ${label}: ${createResponse.status}`);
     return null;
   }
   
   const userId = createResponse.body.id;
-  log(`Created controlled owner: ${userId} (${email})`);
-  report.identity.controlledOwnerCreated = true;
-  report.identity.controlledOwnerId = userId;
+  log(`Created controlled ${label}`);
+  return { userId, email, password };
+}
+
+async function createControlledOwner() {
+  const created = await createControlledUser('owner');
+  if (!created) return null;
   
-  return userId;
+  report.identity.controlledOwnerCreated = true;
+  report.identity.controlledOwnerId = created.userId;
+  
+  return created.userId;
 }
 
 async function deleteControlledOwner(userId) {
@@ -833,14 +840,19 @@ async function cleanupTestTeam(ownerToken, teamId) {
 
 async function revokeAllSessions() {
   log('--- Cleanup: Revoking all sessions ---');
+  let revokedCount = 0;
   for (const [userId, sessionData] of userSessions.entries()) {
     const revoked = await clerkRequest('POST', `/sessions/${sessionData.sessionId}/revoke`, {});
-    log(`POST revoke session for ${userId} -> HTTP ${revoked.status}`);
+    log(`POST revoke session -> HTTP ${revoked.status}`);
     if (!(revoked.status === 204 || revoked.status === 200)) {
       const removed = await clerkRequest('DELETE', `/sessions/${sessionData.sessionId}`);
-      log(`DELETE session for ${userId} -> HTTP ${removed.status}`);
+      log(`DELETE session -> HTTP ${removed.status}`);
+    }
+    if (revoked.status === 204 || revoked.status === 200) {
+      revokedCount += 1;
     }
   }
+  return revokedCount;
 }
 
 async function checkServerRestart() {
@@ -1227,4 +1239,21 @@ async function main() {
   }
 }
 
-main();
+module.exports = {
+  report,
+  fetchFrontendEnv,
+  clerkRequest,
+  createControlledUser,
+  createControlledOwner,
+  mintAndRevokeSession,
+  revokeAllSessions,
+  createTestTeam,
+  inviteAndAcceptMember,
+  cleanupTestTeam,
+  deleteTeam,
+  deleteControlledOwner,
+};
+
+if (require.main === module) {
+  main();
+}

@@ -1,0 +1,165 @@
+name: NOC-462 browser session harness
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ops/noc-462-browser-harness
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/noc-462-browser-session.js'
+      - 'ops/verify-controlled-identities.js'
+      - '.github/workflows/noc-462-browser-session.yml'
+
+permissions:
+  contents: write
+
+env:
+  RENDER_API: https://api.render.com/v1
+  CLERK_API: https://api.clerk.com/v1
+  CLERK_INSTANCE: capable-goldfish-98.clerk.accounts.dev
+  CLERK_ISSUER: https://capable-goldfish-98.clerk.accounts.dev
+  NIGHTLAMP_API: https://nightlamp-api.onrender.com
+  FRONTEND_URL: https://nightlamp-frontend.onrender.com
+  REPORT_BRANCH: ops/noc-462-browser-report
+  RESULT_FILE: /tmp/noc-462-browser-session.json
+  FIXTURE_FILE: ops/fixtures/stale-harness.js
+
+jobs:
+  guard-checks:
+    name: Guard Checks (ownership claim + identifier redaction)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run ownership claim guard on the browser session harness
+        run: |
+          node ops/guard-harness.js ops/noc-462-browser-session.js
+
+      - name: Run ownership claim guard on stale fixture (must FAIL)
+        run: |
+          if node ops/guard-harness.js ops/fixtures/stale-harness.js; then
+            echo "::error::Stale harness fixture should FAIL the guard but passed"
+            exit 1
+          else
+            echo "PASS: Stale harness fixture correctly FAILS the guard"
+          fi
+
+      - name: Run identifier redaction guard on fixture report
+        run: |
+          node ops/guard-harness.js ops/noc-462-browser-session.js ops/fixtures/status-report.json
+
+  browser-session:
+    name: Run the browser session matrix against the serving frontend
+    needs: guard-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      FRONTEND_SERVICE_ID: ${{ secrets.RENDER_FRONTEND_SERVICE_ID }}
+      PUPPETEER_CORE_PATH: ${{ runner.temp }}/browser/node_modules/puppeteer-core
+      NODE_PATH: ${{ runner.temp }}/browser/node_modules
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+          fetch-depth: 1
+
+      - name: Preflight
+        run: |
+          set -euo pipefail
+          test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
+          test -n "$FRONTEND_SERVICE_ID" || { echo "::error::RENDER_FRONTEND_SERVICE_ID secret is missing or empty"; exit 1; }
+          echo "preflight ok"
+
+      - name: Install the browser driver
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save puppeteer-core@24.15.0
+          node -e "require(process.env.PUPPETEER_CORE_PATH); console.log('puppeteer-core loaded')"
+
+      - name: Locate the Chrome binary
+        run: |
+          set -euo pipefail
+          for candidate in /usr/bin/google-chrome /usr/bin/google-chrome-stable /opt/google/chrome/chrome; do
+            if [ -x "$candidate" ]; then
+              echo "CHROME_PATH=$candidate" >> "$GITHUB_ENV"
+              echo "using $candidate"
+              exit 0
+            fi
+          done
+          echo "::error::no Chrome binary was found on the runner"
+          exit 1
+
+      - name: Run the browser session harness
+        id: harness
+        run: |
+          set +e
+          node ops/noc-462-browser-session.js
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "the harness exited with $code"
+
+      - name: Run identifier redaction guard on the report
+        if: always()
+        run: |
+          if [ -f "$RESULT_FILE" ]; then
+            node ops/guard-harness.js ops/noc-462-browser-session.js "$RESULT_FILE"
+          else
+            echo "::error::the harness produced no report"
+            exit 1
+          fi
+
+      - name: Publish the status-only report
+        if: always()
+        run: |
+          set -uo pipefail
+          if [ ! -f "$RESULT_FILE" ]; then
+            echo '{"spike":{"status":"failed","stage":"report"},"failures":[{"stage":"report","detail":"the harness produced no report"}],"valuesIncluded":false,"bodiesIncluded":false}' > /tmp/report.json
+          else
+            cp "$RESULT_FILE" /tmp/report.json
+          fi
+          {
+            echo "## NOC-462 browser session harness"
+            echo
+            jq -r '"- spike status: \(.spike.status // "not-run")"' /tmp/report.json
+            jq -r '"- spike strategy: \(.spike.strategy // "none")"' /tmp/report.json
+            jq -r '"- spike detail: \(.spike.detail // "none")"' /tmp/report.json
+            jq -r '"- controlled users created: \(.identity.controlledUsersCreated // 0)"' /tmp/report.json
+            jq -r '"- controlled team created: \(.identity.testTeamCreated // false)"' /tmp/report.json
+            jq -r '"- member joined by invitation: \(.identity.memberJoinedViaInvitation // false)"' /tmp/report.json
+            jq -r '.principals[]? | "- \(.role): signed in \(.signedIn), strategy \(.strategy // "none")"' /tmp/report.json
+            jq -r '.principals[]? as $p | ($p.routes // {}) | to_entries[]? | "  - \($p.role) \(.key): state \(.value.state // "unknown"), api failures \((.value.apiFailures // []) | length), trpc codes \((.value.trpcErrorCodes // []) | join(","))"' /tmp/report.json
+            jq -r '"- teamless dashboard: state \(.teamlessDashboard.state // "unknown"), api 401s \(.teamlessDashboard.api401Count // 0), api 5xx \(.teamlessDashboard.api5xxCount // 0), perpetual loading \(.teamlessDashboard.perpetualLoading // false)"' /tmp/report.json
+            jq -r '"- cleanup complete: \(.cleanup.complete // false), team deleted \(.cleanup.teamDeleted // false), sessions revoked \(.cleanup.sessionsRevoked // 0), users deleted \(.cleanup.usersDeleted // 0)"' /tmp/report.json
+            jq -r '.failures[]? | "- failure \(.stage): \(.detail)"' /tmp/report.json
+            jq -r '"- no token, secret or response body is included in this report"' /tmp/report.json
+          } >> "$GITHUB_STEP_SUMMARY"
+          git config user.name "nightlamp-ci"
+          git config user.email "ci@nightlamp.local"
+          git fetch --depth=1 origin "$REPORT_BRANCH" || true
+          if git rev-parse --verify FETCH_HEAD >/dev/null 2>&1; then
+            git checkout -B "$REPORT_BRANCH" FETCH_HEAD
+          fi
+          mkdir -p reports
+          cp /tmp/report.json reports/noc-462-browser-session.json
+          git add reports/noc-462-browser-session.json
+          git commit -m "noc 462 browser session report $GITHUB_RUN_ID" || true
+          git push origin "HEAD:$REPORT_BRANCH"
+
+      - name: Fail the job when the harness did not pass
+        if: always()
+        run: |
+          code="${{ steps.harness.outputs.exit_code }}"
+          if [ -z "$code" ]; then
+            code=1
+          fi
+          if [ "$code" != "0" ]; then
+            echo "::error::the browser session harness exited with $code"
+            exit 1
+          fi
