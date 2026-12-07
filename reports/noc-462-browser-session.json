@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-07T07:24:31.329Z",
+  "generatedAt": "2026-12-07T07:40:27.937Z",
   "frontendUrl": "https://nightlamp-frontend.onrender.com",
   "backendUrl": "https://nightlamp-api.onrender.com",
-  "runId": "47771492414",
+  "runId": "47773675219",
   "spike": {
     "status": "failed",
     "stage": "browser-session",
@@ -46,10 +46,10 @@
         "sessionCookieClearedByServer": null,
         "clerkFailures": [
           {
-            "path": "/v1/client/sign_ins/sia_3N8Ull6qncy88oUES8rWwIpej9u/attempt_first_factor",
+            "path": "/v1/client/sign_ins/sia_3N8Wb63hvU6C48a4eyjMmYIh0hy/attempt_first_factor",
             "status": 422,
             "codes": [
-              "form_password_incorrect"
+              "form_param_nil"
             ],
             "clerkStatus": null
           }
@@ -58,8 +58,6 @@
         "trpcErrorCodes": [],
         "consoleErrors": [
           "Failed to load resource",
-          "Failed to load resource",
-          "Failed to load resource",
           "Failed to load resource"
         ],
         "signIn": {
@@ -67,9 +65,9 @@
           "stage": "submitted",
           "detail": "the sign-in form was submitted (pressed enter in the password field) and the browser ended on /sign-in/factor-one",
           "visibleMessages": [
-            "Password is incorrect. Try again, or use another method."
+            "Enter password."
           ],
-          "bodyExcerpt": "Enter your password Enter the password associated with your account <email> Password Forgot password? Password is incorrect. Try again, or u"
+          "bodyExcerpt": "Enter your password Enter the password associated with your account <email> Password Forgot password? Enter password. Enter password. Contin"
         }
       },
       {
@@ -221,10 +219,10 @@
           "sessionCookieClearedByServer": null,
           "clerkFailures": [
             {
-              "path": "/v1/client/sign_ins/sia_3N8Ull6qncy88oUES8rWwIpej9u/attempt_first_factor",
+              "path": "/v1/client/sign_ins/sia_3N8Wb63hvU6C48a4eyjMmYIh0hy/attempt_first_factor",
               "status": 422,
               "codes": [
-                "form_password_incorrect"
+                "form_param_nil"
               ],
               "clerkStatus": null
             }
@@ -233,8 +231,6 @@
           "trpcErrorCodes": [],
           "consoleErrors": [
             "Failed to load resource",
-            "Failed to load resource",
-            "Failed to load resource",
             "Failed to load resource"
           ],
           "signIn": {
@@ -242,9 +238,9 @@
             "stage": "submitted",
             "detail": "the sign-in form was submitted (pressed enter in the password field) and the browser ended on /sign-in/factor-one",
             "visibleMessages": [
-              "Password is incorrect. Try again, or use another method."
+              "Enter password."
             ],
-            "bodyExcerpt": "Enter your password Enter the password associated with your account <email> Password Forgot password? Password is incorrect. Try again, or u"
+            "bodyExcerpt": "Enter your password Enter the password associated with your account <email> Password Forgot password? Enter password. Enter password. Contin"
           }
         },
         {
@@ -357,22 +353,20 @@
   ],
   "teamlessDashboard": null,
   "cleanup": {
-    "status": "incomplete",
-    "teamDeleted": false,
+    "status": "complete",
+    "teamDeleted": true,
+    "teamDeleteStatus": 200,
     "sessionsRevoked": 3,
     "usersDeleted": 3,
     "usersExpected": 3,
-    "complete": false
+    "complete": true
   },
   "diagnostics": [
-    "the frontend answered 503 on attempt 1 (cold start), retrying",
-    "the frontend answered 503 on attempt 2 (cold start), retrying",
     "the owner principal tried browser-password-sign-in: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie-refreshed-client-uat: signed in no (the Clerk client reports no session)",
     "FAILURE spike: the owner principal stayed signed out after 3 strategies",
-    "FAILURE spike: the serving frontend did not accept a controlled Clerk session in the browser",
-    "FAILURE cleanup: the cleanup did not finish: team kept, users deleted 3/3"
+    "FAILURE spike: the serving frontend did not accept a controlled Clerk session in the browser"
   ],
   "failures": [
     {
@@ -382,10 +376,6 @@
     {
       "stage": "spike",
       "detail": "the serving frontend did not accept a controlled Clerk session in the browser"
-    },
-    {
-      "stage": "cleanup",
-      "detail": "the cleanup did not finish: team kept, users deleted 3/3"
     }
   ],
   "valuesIncluded": false,
