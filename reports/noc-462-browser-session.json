@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-07T09:02:14.919Z",
+  "generatedAt": "2026-12-07T10:29:51.090Z",
   "frontendUrl": "https://nightlamp-frontend.onrender.com",
   "backendUrl": "https://nightlamp-api.onrender.com",
-  "runId": "47785889659",
+  "runId": "47800665487",
   "spike": {
     "status": "failed",
     "stage": "browser-session",
@@ -60,6 +60,8 @@
         "apiFailures": [],
         "trpcErrorCodes": [],
         "consoleErrors": [
+          "Failed to load resource",
+          "Failed to load resource",
           "Failed to load resource",
           "Failed to load resource"
         ],
@@ -291,6 +293,8 @@
           "trpcErrorCodes": [],
           "consoleErrors": [
             "Failed to load resource",
+            "Failed to load resource",
+            "Failed to load resource",
             "Failed to load resource"
           ],
           "signIn": {
@@ -475,6 +479,8 @@
     "complete": true
   },
   "diagnostics": [
+    "the frontend answered 503 on attempt 1 (cold start), retrying",
+    "the frontend answered 503 on attempt 2 (cold start), retrying",
     "the owner principal tried browser-password-sign-in: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie-refreshed-client-uat: signed in no (the Clerk client reports no session)",
