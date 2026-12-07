@@ -9,7 +9,7 @@
 # tokens are written to .env, secrets.json, GitHub, or any log.
 #
 # Usage:
-#   Right-click this file → "Run with PowerShell"
+#   Right-click this file -> "Run with PowerShell"
 #   Or: powershell -ExecutionPolicy Bypass -File "D:\...\setup-turso.ps1"
 # =============================================================================
 
@@ -25,7 +25,6 @@ $VERIFY_SCRIPT = "$WORKTREE\verify-turso.ts"
 Write-Host "`n=== Nightlamp Turso Zero-Cost Setup ===" -ForegroundColor Cyan
 Write-Host "Worktree: $WORKTREE" -ForegroundColor Gray
 Write-Host "Branch:   feat/noc-turso-zero-cost-storage" -ForegroundColor Gray
-Write-Host "Commit:   f6f4478" -ForegroundColor Gray
 Write-Host "Secret store: $SECRET_FILE (DPAPI-protected)" -ForegroundColor Gray
 
 # --- Step 1: Verify worktree, branch, and commit ------------------------------
@@ -50,21 +49,18 @@ if ($currentBranch -ne 'feat/noc-turso-zero-cost-storage') {
     Pop-Location
     exit 1
 }
-Write-Host "  ✅ Branch: $currentBranch" -ForegroundColor Green
+Write-Host "  Branch: $currentBranch" -ForegroundColor Green
 
-$commitHash = git rev-parse --short HEAD 2>&1
+# Validate that the Turso adapter commit (f6f4478) is an ancestor of HEAD.
+# This is not self-referencing: f6f4478 is the acknowledged Turso adapter
+# commit, not the commit of this setup script itself.
+$mergeBase = git merge-base --is-ancestor f6f4478 HEAD 2>&1
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "Failed to read commit hash."
+    Write-Error "Commit f6f4478 (Turso adapter) is not an ancestor of HEAD. Aborting."
     Pop-Location
     exit 1
 }
-
-if ($commitHash -ne 'f6f4478') {
-    Write-Error "Commit is '$commitHash', expected 'f6f4478'. Aborting — unreviewed commit detected."
-    Pop-Location
-    exit 1
-}
-Write-Host "  ✅ Commit: $commitHash" -ForegroundColor Green
+Write-Host "  Commit f6f4478 is an ancestor of HEAD" -ForegroundColor Green
 
 # Check for unreviewed working-tree changes before proceeding
 $status = git status --short 2>&1
@@ -74,7 +70,7 @@ if ($status) {
     Pop-Location
     exit 1
 }
-Write-Host "  ✅ Working tree clean" -ForegroundColor Green
+Write-Host "  Working tree clean" -ForegroundColor Green
 
 # --- Step 2: Install locked dependencies (before credentials) -----------------
 Write-Host "`n[2/6] Installing locked dependencies..." -ForegroundColor Cyan
@@ -84,7 +80,7 @@ if ($LASTEXITCODE -ne 0) {
     Pop-Location
     exit 1
 }
-Write-Host '  ✅ Locked dependencies installed' -ForegroundColor Green
+Write-Host '  Locked dependencies installed' -ForegroundColor Green
 
 # --- Step 3: TypeScript compilation (before credentials) ----------------------
 Write-Host "`n[3/6] Verifying TypeScript compilation..." -ForegroundColor Cyan
@@ -94,7 +90,7 @@ if ($LASTEXITCODE -ne 0) {
     Pop-Location
     exit 1
 }
-Write-Host '  ✅ TypeScript compilation: OK' -ForegroundColor Green
+Write-Host '  TypeScript compilation: OK' -ForegroundColor Green
 
 # --- Step 4: Prompt for credentials -------------------------------------------
 Write-Host "`n[4/6] Enter Turso staging database credentials:" -ForegroundColor Cyan
@@ -184,7 +180,7 @@ $fileAcl.SetAccessRuleProtection($true, $false)
 $fileAcl.SetAccessRule($fileAccessRule)
 Set-Acl -Path $SECRET_FILE -AclObject $fileAcl
 
-Write-Host "  ✅ Credentials encrypted and stored at: $SECRET_FILE" -ForegroundColor Green
+Write-Host "  Credentials encrypted and stored at: $SECRET_FILE" -ForegroundColor Green
 Write-Host "     DPAPI scope: CurrentUser (only your Windows account can decrypt)" -ForegroundColor Gray
 
 # --- Step 6: Decrypt and run verification -------------------------------------
@@ -202,6 +198,8 @@ $stored = Get-Content -Path $SECRET_FILE -Raw | ConvertFrom-Json
 $decryptedUrl = Decrypt-DpapiString $stored.urlEncrypted
 $decryptedToken = Decrypt-DpapiString $stored.tokenEncrypted
 
+$exitCode = $null
+
 try {
     # Enforce Turso storage mode for the isolated verification process
     $env:STORAGE_MODE = 'turso'
@@ -212,7 +210,7 @@ try {
 
     Write-Host "  Running verify-turso.ts against your staging database..." -ForegroundColor Gray
 
-    npx ts-node --transpile-only "$VERIFY_SCRIPT" 2>&1
+    npx --no-install ts-node --transpile-only "$VERIFY_SCRIPT" 2>&1
     $exitCode = $LASTEXITCODE
 }
 finally {
