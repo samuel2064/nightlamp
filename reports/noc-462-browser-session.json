@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-07T06:40:22.929Z",
+  "generatedAt": "2026-12-07T06:50:50.827Z",
   "frontendUrl": "https://nightlamp-frontend.onrender.com",
   "backendUrl": "https://nightlamp-api.onrender.com",
-  "runId": "47765578654",
+  "runId": "47766983858",
   "spike": {
     "status": "failed",
     "stage": "browser-session",
@@ -15,22 +15,43 @@
       {
         "strategy": "session-cookie",
         "signedIn": false,
-        "navigationStatus": 503,
-        "finalPath": "/dashboard",
+        "navigationStatus": 200,
+        "finalPath": "/sign-in",
         "finalHost": "nightlamp-frontend.onrender.com",
-        "tokenObtained": false,
-        "reason": "the Clerk client is not present on the page",
-        "cookieNamesObserved": [],
-        "cookieNamesSet": [
-          "__session"
+        "finalQueryKeys": [
+          "redirect_url"
         ],
-        "suffixDiscovered": false,
+        "tokenObtained": false,
+        "reason": "the Clerk client reports no session",
+        "signInPageStatus": 200,
+        "clerkClientPresent": true,
+        "cookieNamesObserved": [
+          "__cf_bm",
+          "__clerk_db_jwt",
+          "__clerk_db_jwt_Lmqpel8T",
+          "__client_uat",
+          "__client_uat_Lmqpel8T",
+          "_cfuvid"
+        ],
+        "cookieNamesAfter": [
+          "__cf_bm",
+          "__clerk_db_jwt",
+          "__clerk_db_jwt_Lmqpel8T",
+          "__client_uat",
+          "__client_uat_Lmqpel8T",
+          "__session",
+          "_cfuvid"
+        ],
+        "cookieNamesSet": [
+          "__session",
+          "__session_Lmqpel8T"
+        ],
+        "suffixDiscovered": true,
+        "sessionCookieClearedByServer": false,
         "clerkFailures": [],
         "apiFailures": [],
         "trpcErrorCodes": [],
         "consoleErrors": [
-          "Failed to load resource",
-          "Failed to load resource",
           "Failed to load resource"
         ],
         "signIn": null
@@ -41,21 +62,42 @@
         "navigationStatus": 200,
         "finalPath": "/sign-in",
         "finalHost": "nightlamp-frontend.onrender.com",
+        "finalQueryKeys": [
+          "redirect_url"
+        ],
         "tokenObtained": false,
         "reason": "the Clerk client reports no session",
-        "cookieNamesObserved": [],
+        "signInPageStatus": 200,
+        "clerkClientPresent": true,
+        "cookieNamesObserved": [
+          "__cf_bm",
+          "__clerk_db_jwt",
+          "__clerk_db_jwt_Lmqpel8T",
+          "__client_uat",
+          "__client_uat_Lmqpel8T",
+          "_cfuvid"
+        ],
+        "cookieNamesAfter": [
+          "__cf_bm",
+          "__clerk_db_jwt",
+          "__clerk_db_jwt_Lmqpel8T",
+          "__client_uat",
+          "__client_uat_Lmqpel8T",
+          "__session",
+          "_cfuvid"
+        ],
         "cookieNamesSet": [
           "__session",
-          "__client_uat"
+          "__session_Lmqpel8T",
+          "__client_uat",
+          "__client_uat_Lmqpel8T"
         ],
-        "suffixDiscovered": false,
+        "suffixDiscovered": true,
+        "sessionCookieClearedByServer": false,
         "clerkFailures": [],
         "apiFailures": [],
         "trpcErrorCodes": [],
-        "consoleErrors": [
-          "Failed to load resource",
-          "Failed to load resource"
-        ],
+        "consoleErrors": [],
         "signIn": null
       },
       {
@@ -64,9 +106,22 @@
         "navigationStatus": 200,
         "finalPath": "/sign-in",
         "finalHost": "nightlamp-frontend.onrender.com",
+        "finalQueryKeys": [
+          "redirect_url"
+        ],
         "tokenObtained": false,
         "reason": "the Clerk client reports no session",
+        "signInPageStatus": 200,
+        "clerkClientPresent": true,
         "cookieNamesObserved": [
+          "__cf_bm",
+          "__clerk_db_jwt",
+          "__clerk_db_jwt_Lmqpel8T",
+          "__client_uat",
+          "__client_uat_Lmqpel8T",
+          "_cfuvid"
+        ],
+        "cookieNamesAfter": [
           "__cf_bm",
           "__clerk_db_jwt",
           "__clerk_db_jwt_Lmqpel8T",
@@ -76,14 +131,16 @@
         ],
         "cookieNamesSet": [],
         "suffixDiscovered": true,
+        "sessionCookieClearedByServer": null,
         "clerkFailures": [],
         "apiFailures": [],
         "trpcErrorCodes": [],
         "consoleErrors": [],
         "signIn": {
-          "completed": true,
-          "stage": "submitted",
-          "detail": "the sign-in form was submitted and the browser ended on /sign-in/factor-two"
+          "completed": false,
+          "stage": "second-factor",
+          "detail": "the sign-in reached a second-factor step at /sign-in/factor-two",
+          "skippedSecondFactor": null
         }
       }
     ]
@@ -92,7 +149,22 @@
     "controlledUsersCreated": 3,
     "testTeamCreated": true,
     "teamOwnerBoundToToken": true,
-    "memberJoinedViaInvitation": true
+    "memberJoinedViaInvitation": true,
+    "sessionTokenClaimNames": [
+      "exp",
+      "fva",
+      "iat",
+      "iss",
+      "nbf",
+      "sid",
+      "sts",
+      "sub",
+      "v"
+    ],
+    "sessionTokenHasAzp": false,
+    "sessionTokenHasOaz": false,
+    "sessionTokenHasSid": true,
+    "sessionTokenHasSub": true
   },
   "principals": [
     {
@@ -103,22 +175,43 @@
         {
           "strategy": "session-cookie",
           "signedIn": false,
-          "navigationStatus": 503,
-          "finalPath": "/dashboard",
+          "navigationStatus": 200,
+          "finalPath": "/sign-in",
           "finalHost": "nightlamp-frontend.onrender.com",
-          "tokenObtained": false,
-          "reason": "the Clerk client is not present on the page",
-          "cookieNamesObserved": [],
-          "cookieNamesSet": [
-            "__session"
+          "finalQueryKeys": [
+            "redirect_url"
           ],
-          "suffixDiscovered": false,
+          "tokenObtained": false,
+          "reason": "the Clerk client reports no session",
+          "signInPageStatus": 200,
+          "clerkClientPresent": true,
+          "cookieNamesObserved": [
+            "__cf_bm",
+            "__clerk_db_jwt",
+            "__clerk_db_jwt_Lmqpel8T",
+            "__client_uat",
+            "__client_uat_Lmqpel8T",
+            "_cfuvid"
+          ],
+          "cookieNamesAfter": [
+            "__cf_bm",
+            "__clerk_db_jwt",
+            "__clerk_db_jwt_Lmqpel8T",
+            "__client_uat",
+            "__client_uat_Lmqpel8T",
+            "__session",
+            "_cfuvid"
+          ],
+          "cookieNamesSet": [
+            "__session",
+            "__session_Lmqpel8T"
+          ],
+          "suffixDiscovered": true,
+          "sessionCookieClearedByServer": false,
           "clerkFailures": [],
           "apiFailures": [],
           "trpcErrorCodes": [],
           "consoleErrors": [
-            "Failed to load resource",
-            "Failed to load resource",
             "Failed to load resource"
           ],
           "signIn": null
@@ -129,21 +222,42 @@
           "navigationStatus": 200,
           "finalPath": "/sign-in",
           "finalHost": "nightlamp-frontend.onrender.com",
+          "finalQueryKeys": [
+            "redirect_url"
+          ],
           "tokenObtained": false,
           "reason": "the Clerk client reports no session",
-          "cookieNamesObserved": [],
+          "signInPageStatus": 200,
+          "clerkClientPresent": true,
+          "cookieNamesObserved": [
+            "__cf_bm",
+            "__clerk_db_jwt",
+            "__clerk_db_jwt_Lmqpel8T",
+            "__client_uat",
+            "__client_uat_Lmqpel8T",
+            "_cfuvid"
+          ],
+          "cookieNamesAfter": [
+            "__cf_bm",
+            "__clerk_db_jwt",
+            "__clerk_db_jwt_Lmqpel8T",
+            "__client_uat",
+            "__client_uat_Lmqpel8T",
+            "__session",
+            "_cfuvid"
+          ],
           "cookieNamesSet": [
             "__session",
-            "__client_uat"
+            "__session_Lmqpel8T",
+            "__client_uat",
+            "__client_uat_Lmqpel8T"
           ],
-          "suffixDiscovered": false,
+          "suffixDiscovered": true,
+          "sessionCookieClearedByServer": false,
           "clerkFailures": [],
           "apiFailures": [],
           "trpcErrorCodes": [],
-          "consoleErrors": [
-            "Failed to load resource",
-            "Failed to load resource"
-          ],
+          "consoleErrors": [],
           "signIn": null
         },
         {
@@ -152,9 +266,22 @@
           "navigationStatus": 200,
           "finalPath": "/sign-in",
           "finalHost": "nightlamp-frontend.onrender.com",
+          "finalQueryKeys": [
+            "redirect_url"
+          ],
           "tokenObtained": false,
           "reason": "the Clerk client reports no session",
+          "signInPageStatus": 200,
+          "clerkClientPresent": true,
           "cookieNamesObserved": [
+            "__cf_bm",
+            "__clerk_db_jwt",
+            "__clerk_db_jwt_Lmqpel8T",
+            "__client_uat",
+            "__client_uat_Lmqpel8T",
+            "_cfuvid"
+          ],
+          "cookieNamesAfter": [
             "__cf_bm",
             "__clerk_db_jwt",
             "__clerk_db_jwt_Lmqpel8T",
@@ -164,14 +291,16 @@
           ],
           "cookieNamesSet": [],
           "suffixDiscovered": true,
+          "sessionCookieClearedByServer": null,
           "clerkFailures": [],
           "apiFailures": [],
           "trpcErrorCodes": [],
           "consoleErrors": [],
           "signIn": {
-            "completed": true,
-            "stage": "submitted",
-            "detail": "the sign-in form was submitted and the browser ended on /sign-in/factor-two"
+            "completed": false,
+            "stage": "second-factor",
+            "detail": "the sign-in reached a second-factor step at /sign-in/factor-two",
+            "skippedSecondFactor": null
           }
         }
       ],
@@ -206,7 +335,7 @@
     "complete": true
   },
   "diagnostics": [
-    "the owner principal tried session-cookie: signed in no (the Clerk client is not present on the page)",
+    "the owner principal tried session-cookie: signed in no (the Clerk client reports no session)",
     "the owner principal tried session-cookie-refreshed-client-uat: signed in no (the Clerk client reports no session)",
     "the owner principal tried browser-password-sign-in: signed in no (the Clerk client reports no session)",
     "FAILURE spike: the owner principal stayed signed out after 3 strategies",
