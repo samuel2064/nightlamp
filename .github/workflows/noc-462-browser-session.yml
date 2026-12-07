@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: noc-462-browser-session
+  group: nightlamp-controlled-identity-verification
   cancel-in-progress: false
 
 env:
@@ -103,6 +103,13 @@ jobs:
           if [ "$total" = "0" ]; then
             echo "::error::the controlled identity verification reported no probes"
             exit 1
+          fi
+          code="${{ steps.regression.outputs.exit_code }}"
+          if [ -z "$code" ]; then
+            code=1
+          fi
+          if [ "$code" != "0" ]; then
+            echo "::error::the controlled identity verification exited with $code"
           fi
           echo "::notice::the controlled identity verification reported $passed/$total probes" 
 

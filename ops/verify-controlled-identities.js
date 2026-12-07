@@ -13,7 +13,8 @@ const expectedInstance = process.env.CLERK_INSTANCE;
 const expectedIssuer = process.env.CLERK_ISSUER;
 const nightlampApi = process.env.NIGHTLAMP_API || 'https://nightlamp-api.onrender.com';
 const resultFile = process.env.RESULT_FILE || '/tmp/controlled-identity-result.json';
-const marker = process.env.VERIFICATION_MARKER || 'nightlamp-controlled-verification';
+const runNonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const marker = process.env.VERIFICATION_MARKER || `nightlamp-controlled-verification-${runNonce}`;
 const emailDomain = process.env.VERIFICATION_EMAIL_DOMAIN || 'example.com';
 
 const noTeamExpectedStatus = process.env.NO_TEAM_EXPECTED_STATUS ? parseInt(process.env.NO_TEAM_EXPECTED_STATUS, 10) : 403;
@@ -175,17 +176,13 @@ async function enumerateClerkUsers() {
   }
   const existingUsers = Array.isArray(users.body) ? users.body : [];
   report.identity.existingUserCount = existingUsers.length;
-  log(`Found ${existingUsers.length} existing Clerk users`);
-  
-  for (const user of existingUsers) {
-    log(`  User: ${user.id} (${user.email_addresses?.[0]?.email_address || 'no email'})`);
-  }
+  log(`Found ${existingUsers.length} existing Clerk users (count only; the identities themselves are never logged or used)`);
   
   return existingUsers;
 }
 
 async function createControlledUser(label) {
-  const email = `controlled-${label}-${Date.now()}@${emailDomain}`;
+  const email = `controlled-${label}-${runNonce}@${emailDomain}`;
   const password = `Zq7${Date.now()}Kq2!`;
   const firstName = 'Controlled';
   const lastName = label.charAt(0).toUpperCase() + label.slice(1);
@@ -220,6 +217,58 @@ async function createControlledUser(label) {
   const userId = createResponse.body.id;
   log(`Created controlled ${label}`);
   return { userId, email, password };
+}
+
+function resolveAccountEmail(claims, clerkId) {
+  const emailClaim = typeof claims.email === 'string'
+    ? claims.email
+    : Array.isArray(claims.email_addresses) && typeof claims.email_addresses[0]?.email_address === 'string'
+      ? claims.email_addresses[0].email_address
+      : null;
+  return String(emailClaim || `${clerkId}@clerk.local`).trim().toLowerCase();
+}
+
+async function createControlledPrincipal(label) {
+  const identity = await createControlledUser(label);
+  if (!identity) return null;
+
+  const sessionData = await mintAndRevokeSession(identity.userId, `controlled-${label}`);
+  if (!sessionData) {
+    log(`Failed to mint a session for the controlled ${label}`);
+    await deleteControlledIdentity(identity.userId, label);
+    return null;
+  }
+
+  await ensureUserInNightlamp(sessionData.token, identity.userId);
+  const membership = await queryTeamMembership(sessionData.token, identity.userId);
+
+  return {
+    userId: identity.userId,
+    email: identity.email,
+    accountEmail: resolveAccountEmail(sessionData.claims, identity.userId),
+    token: sessionData.token,
+    ...membership,
+  };
+}
+
+async function deleteControlledIdentity(userId, label) {
+  const deleteResponse = await clerkRequest('DELETE', `/users/${userId}`);
+  log(`DELETE controlled ${label} user -> HTTP ${deleteResponse.status}`);
+  return deleteResponse.status === 204 || deleteResponse.status === 200;
+}
+
+async function queryMemberRole(token, teamId, memberUserId) {
+  const response = await fetch(`${nightlampApi}/api/teams/${teamId}/members`, { headers: bearer(token) });
+  const text = await response.text();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    parsed = null;
+  }
+  if (response.status !== 200 || !parsed || !Array.isArray(parsed.members)) return null;
+  const membership = parsed.members.find(entry => entry.userId === memberUserId);
+  return membership ? membership.role : null;
 }
 
 async function createControlledOwner() {
@@ -358,8 +407,8 @@ async function ensureUserInNightlamp(token, userId) {
 }
 
 async function createTestTeam(ownerToken) {
-  const teamName = `controlled-test-${Date.now()}`;
-  const teamSlug = `controlled-test-${Date.now()}`;
+  const teamName = `controlled-test-${runNonce}`;
+  const teamSlug = `controlled-test-${runNonce}`;
   const response = await fetch(`${nightlampApi}/api/teams`, {
     method: 'POST',
     headers: bearer(ownerToken, { 'Content-Type': 'application/json' }),
@@ -936,91 +985,58 @@ async function run() {
   if (!await fetchFrontendEnv()) return;
   
   const existingUsers = await enumerateClerkUsers();
-  if (existingUsers.length === 0) {
-    report.error = 'no existing Clerk users found';
-    return;
-  }
+  log(`The instance holds ${existingUsers.length} pre-existing Clerk users; they are reported for context and are never used as principals, never given a session and never revoked.`);
   
   const userRoles = new Map();
+  const controlledPrincipals = [];
   
-  for (const user of existingUsers) {
-    if (!user.id) continue;
-    const sessionData = await mintAndRevokeSession(user.id, user.id);
-    if (sessionData) {
-      const membership = await queryTeamMembership(sessionData.token, user.id);
-      const email = user.email_addresses && user.email_addresses[0] ? user.email_addresses[0].email_address : null;
-      userRoles.set(user.id, { ...membership, token: sessionData.token, userId: user.id, email });
-    }
+  const ownerPrincipal = await createControlledPrincipal('owner');
+  const memberPrincipal = await createControlledPrincipal('member');
+  const noTeamPrincipal = await createControlledPrincipal('noteam');
+  
+  for (const principal of [ownerPrincipal, memberPrincipal, noTeamPrincipal]) {
+    if (!principal) continue;
+    userRoles.set(principal.userId, principal);
+    controlledPrincipals.push(principal);
   }
   
-  let ownerEntry = null;
-  let memberEntry = null;
-  
-  for (const [userId, data] of userRoles.entries()) {
-    if (data.isOwner && !ownerEntry) {
-      ownerEntry = { userId, ...data };
-    } else if (data.isMember && !memberEntry && data.email) {
-      memberEntry = { userId, ...data };
-    }
-  }
-  
-  if (!memberEntry) {
-    for (const [userId, data] of userRoles.entries()) {
-      if (userId !== ownerEntry?.userId && !data.isOwner && !data.isMember && data.email) {
-        memberEntry = { userId, ...data };
-        break;
-      }
-    }
-  }
+  const ownerEntry = ownerPrincipal;
+  const memberEntry = memberPrincipal;
   
   report.identity.ownerIdentified = !!ownerEntry;
   report.identity.memberIdentified = !!memberEntry;
+  report.identity.noTeamIdentified = !!noTeamPrincipal;
+  report.identity.principalSource = 'fresh-per-run';
+  report.identity.controlledOwnerCreated = !!ownerPrincipal;
+  report.identity.controlledOwnerUsed = !!ownerPrincipal;
+  report.identity.controlledMemberCreated = !!memberPrincipal;
+  report.identity.controlledNoTeamCreated = !!noTeamPrincipal;
   
   if (ownerEntry) {
-    log(`Owner identified: ${ownerEntry.userId}`);
+    log(`Fresh controlled owner identified: ${ownerEntry.userId}`);
     report.identity.ownerId = ownerEntry.userId;
   } else {
-    log('No owner identified among existing users');
+    log('The controlled owner could not be created');
   }
   
   if (memberEntry) {
-    log(`Second identity identified: ${memberEntry.userId} (isMember: ${memberEntry.isMember}, isOwner: ${memberEntry.isOwner})`);
+    log(`Fresh controlled member identified: ${memberEntry.userId}`);
     report.identity.memberId = memberEntry.userId;
     report.identity.memberIsMember = memberEntry.isMember;
     report.identity.memberIsOwner = memberEntry.isOwner;
   } else {
-    log('No second identity identified among existing users');
+    log('The controlled member could not be created');
   }
   
-  let controlledOwnerId = null;
-  let controlledOwnerToken = null;
-  let controlledOwnerSessionUserId = null;
-  
-  if (!ownerEntry) {
-    log('--- Creating controlled owner ---');
-    controlledOwnerId = await createControlledOwner();
-    if (controlledOwnerId) {
-      const sessionData = await mintAndRevokeSession(controlledOwnerId, 'controlled-owner');
-      if (sessionData) {
-        controlledOwnerToken = sessionData.token;
-        controlledOwnerSessionUserId = controlledOwnerId;
-        await ensureUserInNightlamp(controlledOwnerToken, controlledOwnerId);
-        const membership = await queryTeamMembership(controlledOwnerToken, controlledOwnerId);
-        ownerEntry = { userId: controlledOwnerId, ...membership, token: controlledOwnerToken };
-        report.identity.ownerIdentified = true;
-        report.identity.ownerId = controlledOwnerId;
-        report.identity.controlledOwnerUsed = true;
-        log(`Controlled owner created, synced, and session minted: ${controlledOwnerId}`);
-      } else {
-        log('Failed to mint session for controlled owner');
-        await deleteControlledOwner(controlledOwnerId);
-        controlledOwnerId = null;
-      }
-    }
+  if (noTeamPrincipal) {
+    log(`Fresh controlled identity without a team identified: ${noTeamPrincipal.userId}`);
+  } else {
+    log('The controlled identity without a team could not be created');
   }
   
   let privilegeProbesRun = 0;
   let privilegeProbesPassed = 0;
+  let testTeamId = null;
 
   if (ownerEntry && memberEntry) {
     const creation = await createTestTeam(ownerEntry.token);
@@ -1040,17 +1056,17 @@ async function run() {
     });
     
     if (creation.teamId) {
-      const testTeamId = creation.teamId;
+      testTeamId = creation.teamId;
       report.identity.testTeamCreated = true;
       report.identity.testTeamId = testTeamId;
       report.identity.teamOwnerBoundToToken = creation.ownerBoundToToken;
       
-      const addition = await addMemberToTeam(ownerEntry.token, testTeamId, memberEntry.email, 'member');
+      const addition = await addMemberToTeam(ownerEntry.token, testTeamId, memberEntry.accountEmail, 'member');
       let memberInternalId = addition.userId;
       let joinedViaInvitation = false;
       
       if (!addition.added || !memberInternalId) {
-        const invitation = await inviteAndAcceptMember(ownerEntry.token, memberEntry.token, testTeamId, memberEntry.email, memberEntry.userId);
+        const invitation = await inviteAndAcceptMember(ownerEntry.token, memberEntry.token, testTeamId, memberEntry.accountEmail, memberEntry.userId);
         memberInternalId = invitation.userId;
         joinedViaInvitation = invitation.joined;
       }
@@ -1058,6 +1074,15 @@ async function run() {
       if (memberInternalId) {
         report.identity.memberAddedToTestTeam = true;
         report.identity.memberJoinedViaInvitation = joinedViaInvitation;
+        
+        const ownerMembership = await queryTeamMembership(ownerEntry.token, ownerEntry.userId);
+        const memberMembership = await queryTeamMembership(memberEntry.token, memberEntry.userId);
+        userRoles.set(ownerEntry.userId, { ...ownerEntry, ...ownerMembership });
+        userRoles.set(memberEntry.userId, { ...memberEntry, ...memberMembership });
+        const memberRole = await queryMemberRole(ownerEntry.token, testTeamId, memberInternalId);
+        report.identity.memberRole = memberRole;
+        report.identity.memberIsMember = memberRole === 'member' || memberRole === 'admin';
+        report.identity.memberIsOwner = memberRole === 'owner';
         
         const noc280Results = await runNoc280Matrix(memberEntry.token, testTeamId, memberInternalId, ownerEntry.token);
         privilegeProbesRun += noc280Results.length;
@@ -1068,16 +1093,9 @@ async function run() {
         privilegeProbesRun += noc274Results.length;
         privilegeProbesPassed += noc274Results.filter(r => r.ok).length;
         report.probes.push(...noc274Results);
-        
-        const cleanupSuccess = await cleanupTestTeam(ownerEntry.token, testTeamId);
-        report.identity.testTeamRemoved = cleanupSuccess;
-        if (!cleanupSuccess) {
-          log('WARNING: test team cleanup failed');
-        }
       } else {
         report.identity.memberAddedToTestTeam = false;
         log('The member identity could not be added to the test team, the privilege matrix did not run.');
-        await cleanupTestTeam(ownerEntry.token, testTeamId);
       }
     } else {
       report.identity.testTeamCreated = false;
@@ -1096,7 +1114,7 @@ async function run() {
   report.identity.privilegeProbesPassed = privilegeProbesPassed;
   
   for (const [userId, sessionData] of userSessions.entries()) {
-    const userRole = userRoles.get(userId) || (userId === controlledOwnerSessionUserId ? { teams: [], hasTeam: false, isOwner: false, isMember: false } : null);
+    const userRole = userRoles.get(userId);
     if (!userRole) continue;
     
     const label = userRole.hasTeam ? 'team-member' : 'no-team';
@@ -1128,10 +1146,24 @@ async function run() {
     );
   }
   
-  if (controlledOwnerId) {
-    log('--- Cleanup: Deleting controlled owner ---');
-    await revokeSession(controlledOwnerId);
-    await deleteControlledOwner(controlledOwnerId);
+  if (testTeamId && ownerEntry) {
+    log('--- Cleanup: Removing the controlled test team ---');
+    await revokeSession(ownerEntry.userId);
+    const cleanupSession = await mintAndRevokeSession(ownerEntry.userId, 'owner-cleanup');
+    const cleanupToken = cleanupSession ? cleanupSession.token : ownerEntry.token;
+    const cleanupSuccess = await cleanupTestTeam(cleanupToken, testTeamId);
+    report.identity.testTeamRemoved = cleanupSuccess;
+    if (!cleanupSuccess) {
+      log('WARNING: test team cleanup failed');
+    }
+  }
+  
+  for (const principal of controlledPrincipals) {
+    await revokeSession(principal.userId);
+    const deleted = await deleteControlledIdentity(principal.userId, 'principal');
+    if (principal.userId === ownerPrincipal?.userId) report.identity.controlledOwnerDeleted = deleted;
+    if (principal.userId === memberPrincipal?.userId) report.identity.controlledMemberDeleted = deleted;
+    if (principal.userId === noTeamPrincipal?.userId) report.identity.controlledNoTeamDeleted = deleted;
   }
   
   finalHealth = await fetchHealth();
@@ -1146,11 +1178,18 @@ function filterReportForPublish(report) {
     'existingUserCount',
     'ownerIdentified',
     'memberIdentified',
+    'noTeamIdentified',
+    'principalSource',
+    'memberRole',
     'memberIsMember',
     'memberIsOwner',
     'controlledOwnerCreated',
     'controlledOwnerUsed',
     'controlledOwnerDeleted',
+    'controlledMemberCreated',
+    'controlledMemberDeleted',
+    'controlledNoTeamCreated',
+    'controlledNoTeamDeleted',
     'testTeamCreated',
     'testTeamRemoved',
     'fullMatrixRun',
@@ -1275,7 +1314,9 @@ module.exports = {
   fetchFrontendEnv,
   clerkRequest,
   createControlledUser,
+  createControlledPrincipal,
   createControlledOwner,
+  deleteControlledIdentity,
   mintAndRevokeSession,
   revokeSession,
   revokeAllSessions,

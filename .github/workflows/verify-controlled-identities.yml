@@ -15,6 +15,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: nightlamp-controlled-identity-verification
+  cancel-in-progress: false
+
 env:
   RENDER_API: https://api.render.com/v1
   CLERK_API: https://api.clerk.com/v1
@@ -77,8 +81,10 @@ jobs:
           set -uo pipefail
           export FRONTEND_SERVICE_ID
           node ops/verify-controlled-identities.js
+          code=$?
           echo "--- the report, values excluded ---"
-          cat "$RESULT_FILE"
+          cat "$RESULT_FILE" || true
+          exit $code
 
       - name: Run identifier redaction guard on report
         if: always()
