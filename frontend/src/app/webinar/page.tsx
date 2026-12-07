@@ -74,7 +74,7 @@ export default function WebinarPage() {
                 Free Live Webinar
               </div>
               <p className="text-sm text-muted-foreground mb-6">
-                Next live session: Thursday, October 29 - 16:00 UTC (9am PT / 12pm ET / 5pm CET)
+                Free live webinar — join the next session. Register to receive the join link and replay.
               </p>
               <h1 className="text-3xl md:text-5xl font-bold tracking-tight mb-6">
                 Most AI app failures are invisible.
