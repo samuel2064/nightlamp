@@ -1,5 +1,5 @@
 # =============================================================================
-# Nightlamp Turso Zero-Cost Setup — Windows PowerShell
+# Nightlamp Turso Zero-Cost Setup - Windows PowerShell
 #
 # Securely configures TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for an isolated
 # Nightlamp test environment on your local ASUS computer.
