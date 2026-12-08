@@ -145,7 +145,8 @@ export async function fetchWithRetry(url, log, attempts = 4) {
 }
 
 export async function verifyStaging(config, log) {
-  const index = await fetchWithRetry(`${config.stagingUrl}/`, log);
+  const bust = config.commit ? `?v=${config.commit.slice(0, 12)}` : `?v=${Date.now()}`;
+  const index = await fetchWithRetry(`${config.stagingUrl}/${bust}`, log);
   if (index.status !== 200) throw new Error(`staging index returned HTTP ${index.status}`);
   const assetMatch = index.body.match(/assets\/index-[A-Za-z0-9_-]+\.js/);
   if (!assetMatch) throw new Error('staging index does not reference an assets/index-*.js bundle');

@@ -100,6 +100,7 @@ jobs:
           fi
 
       - name: Deploy monorepo-candidate to flyby-web-staging
+        id: deploy
         if: steps.ci.outputs.ready == 'true'
         env:
           FLYBY_COMMIT: ${{ env.FLYBY_SHA }}
@@ -111,14 +112,14 @@ jobs:
           node scripts/deploy-flyby-staging.mjs 2>&1 | tee staging-deploy.log
 
       - name: Record the deployed staging commit
-        if: steps.ci.outputs.ready == 'true'
+        if: steps.ci.outputs.ready == 'true' && steps.deploy.result == 'success'
         run: |
           set -euo pipefail
           printf '%s\n' "$FLYBY_SHA" > .flyby-staging-deploy-state
           echo "recorded staging FLYBY_SHA=$FLYBY_SHA"
 
       - name: Store the deployed staging commit
-        if: steps.ci.outputs.ready == 'true'
+        if: steps.ci.outputs.ready == 'true' && steps.deploy.result == 'success'
         uses: actions/cache/save@v4
         with:
           path: .flyby-staging-deploy-state
