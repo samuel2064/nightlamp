@@ -98,12 +98,18 @@ jobs:
             jq -r '"- principal source: \(.identity.principalSource // "unknown")"' "$RESULT_FILE"
             jq -r '"- no-team identity identified: \(.identity.noTeamIdentified // false)"' "$RESULT_FILE"
             jq -r '"- member role: \(.identity.memberRole // "unknown")"' "$RESULT_FILE"
+            jq -r '"- dashboard panel probes as expected: \(.identity.panelProbesPassed // 0)/\(.identity.panelProbesRun // 0)"' "$RESULT_FILE"
+            jq -r '"- dashboard panel dependencies that answered 5xx: \(.panelServerErrors // 0)"' "$RESULT_FILE"
+            jq -r '.dashboardPanels[]? | "- panel \(.panel) (\(.principal)) \(.endpoint): expected \(.expected|join("/")) got \(.status)\(if .code then " " + .code else "" end), rows \(if .rowCount == null then "not reported (not a 2xx answer)" else (.rowCount|tostring) end)\(if .serverError then " MEASURED SERVER DEFECT (a 5xx is never a pass)" else "" end)"' "$RESULT_FILE"
             jq -r '.probes[]? | "- \(.ok|if . then "PASS" else "FAIL" end) \(.label): expected \(.expected|join("/")) got \(.status)"' "$RESULT_FILE"
           } >> "$GITHUB_STEP_SUMMARY"
           passed="$(jq -r '.probesPassed // 0' "$RESULT_FILE")"
           total="$(jq -r '.probesTotal // 0' "$RESULT_FILE")"
           jq -r '.probes[]? | select(.ok == false) | "::notice::failing probe: \(.label) expected \(.expected|join("/")) got \(.status)"' "$RESULT_FILE" || true
+          jq -r '.dashboardPanels[]? | select(.serverError == true) | "::warning::measured product defect: the \(.panel) panel dependency \(.endpoint) answered \(.status) for a \(.principal) identity"' "$RESULT_FILE" || true
+          jq -r '.dashboardPanels[]? | select(.contractMismatch == true) | "::error::contract mismatch: the \(.panel) panel dependency \(.endpoint) answered \(.status) for a \(.principal) identity"' "$RESULT_FILE" || true
           jq -r '"::notice::contract mismatches: \(.identity.contractMismatches // 0), run invalid: \(.identity.runInvalid // false) \(.identity.runInvalidReason // "")"' "$RESULT_FILE" || true
+          jq -r '"::notice::dashboard panel probes: \(.identity.panelProbesPassed // 0)/\(.identity.panelProbesRun // 0), panel dependencies that answered 5xx: \(.panelServerErrors // 0)"' "$RESULT_FILE" || true
           if [ "$total" = "0" ]; then
             echo "::error::the controlled identity verification reported no probes"
             exit 1
@@ -199,6 +205,8 @@ jobs:
             removed="$(jq -r '.identity.testTeamRemoved // false' "$file")"
             source="$(jq -r '.identity.principalSource // "unknown"' "$file")"
             echo "::notice::the concurrent run $letter reports $passed/$total probes, contract mismatches $mismatches, run invalid $invalid, team removed $removed, principal source $source"
+            jq -r '"::notice::the concurrent run '"$letter"' dashboard panel probes: \(.identity.panelProbesPassed // 0)/\(.identity.panelProbesRun // 0), panel dependencies that answered 5xx: \(.panelServerErrors // 0)"' "$file" || true
+            jq -r '.dashboardPanels[]? | select(.serverError == true) | "::warning::the concurrent run '"$letter"' measured a product defect: the \(.panel) panel dependency \(.endpoint) answered \(.status) for a \(.principal) identity"' "$file" || true
             jq -r '.probes[]? | select(.ok == false) | "::error::the concurrent run '"$letter"' has a failing probe: \(.label) expected \(.expected|join("/")) got \(.status)"' "$file" || true
             if [ "$passed" != "$total" ] || [ "$total" = "0" ]; then
               echo "::error::the concurrent run $letter did not pass every probe"

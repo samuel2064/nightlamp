@@ -21,6 +21,10 @@ const noTeamExpectedStatus = process.env.NO_TEAM_EXPECTED_STATUS ? parseInt(proc
 
 const report = {
   probes: [],
+  dashboardPanels: [],
+  serverErrorProbes: [],
+  panelServerErrors: 0,
+  dashboardPanelNote: 'the dashboard panel payloads expose no tenant id, so row attribution was not established; a row count is reported only for a 2xx answer and a failed answer never carries a row count',
   identity: {},
   diagnostics: [],
   valuesIncluded: false,
@@ -606,6 +610,92 @@ async function probeWithForeignRowCheck(label, url, options, expected, userId, u
   return entry;
 }
 
+// The dashboard panel dependencies measured against the serving backend.
+// Panel names follow the dashboard: "Your apps", "Recent incidents" and "Recent activity".
+const dashboardPanelEndpoints = [
+  { panel: 'apps', endpoint: '/api/check-results' },
+  { panel: 'incidents', endpoint: '/api/events' },
+  { panel: 'activity', endpoint: '/api/playbook' },
+];
+
+function panelRows(parsed) {
+  if (!parsed || typeof parsed !== 'object') return null;
+  if (Array.isArray(parsed.events)) return parsed.events;
+  if (Array.isArray(parsed.results)) return parsed.results;
+  if (Array.isArray(parsed.entries)) return parsed.entries;
+  if (Array.isArray(parsed.runs)) return parsed.runs;
+  return null;
+}
+
+function safeErrorCode(parsed) {
+  if (!parsed || typeof parsed !== 'object') return null;
+  const code = parsed.code;
+  if (typeof code !== 'string') return null;
+  return /^[A-Z][A-Z_]{0,63}$/.test(code) ? code : null;
+}
+
+async function probeDashboardPanel(options) {
+  const { label, principal, panel, endpoint, token, expected, userRole } = options;
+  const response = await fetch(`${nightlampApi}${endpoint}`, { headers: bearer(token) });
+  const text = await response.text();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    parsed = null;
+  }
+
+  const code = safeErrorCode(parsed);
+  const is2xx = response.status >= 200 && response.status < 300;
+  const rows = is2xx ? panelRows(parsed) : null;
+  const rowCount = is2xx && rows ? rows.length : null;
+  const isServerError = response.status >= 500;
+  const isNoTeamUser = getUserTeamIds(userRole).length === 0;
+  const contractExpectedStatus = isNoTeamUser ? noTeamExpectedStatus : expected[0];
+  const contractMismatch = isNoTeamUser && response.status === 200 && contractExpectedStatus === 403;
+  const statusOk = expected.includes(response.status);
+  const ok = !isServerError && !contractMismatch && statusOk;
+
+  const entry = {
+    label,
+    principal,
+    panel,
+    endpoint,
+    expected,
+    expectedStatusUsed: contractExpectedStatus,
+    status: response.status,
+    code,
+    ok,
+    rowCount,
+    rowAttribution: 'not-established',
+    isNoTeamUser,
+    contractMismatch,
+    serverError: isServerError,
+  };
+  report.dashboardPanels.push(entry);
+
+  if (isServerError) {
+    report.serverErrorProbes.push({
+      label,
+      principal,
+      panel,
+      endpoint,
+      status: response.status,
+      code,
+    });
+    report.panelServerErrors = report.serverErrorProbes.length;
+  }
+
+  const rowsText = is2xx ? `rows ${rowCount === null ? 'unknown' : rowCount}` : 'no row count (not a 2xx answer)';
+  const detail = isServerError
+    ? `MEASURED SERVER DEFECT (a 5xx is never a pass and never a verification failure)`
+    : contractMismatch
+      ? `CONTRACT MISMATCH (the no-team identity was not refused)`
+      : ok ? 'PASS' : 'FAIL';
+  log(`PANEL ${panel} (${principal}) GET ${endpoint} -> HTTP ${response.status}${code ? ` ${code}` : ''}, ${rowsText}, ${detail}`);
+  return entry;
+}
+
 async function runNoc280Matrix(memberToken, teamId, memberId, ownerToken) {
   const json = { 'Content-Type': 'application/json' };
   const results = [];
@@ -1150,6 +1240,18 @@ async function run() {
       { method: 'POST', headers: bearer(sessionData.token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ id: 'nightlamp-controlled-unknown-id' }) },
       [404]
     );
+    
+    for (const panelProbe of dashboardPanelEndpoints) {
+      await probeDashboardPanel({
+        label: `the ${panelProbe.panel} panel dependency ${panelProbe.endpoint} for a signed-in ${label}`,
+        principal: label,
+        panel: panelProbe.panel,
+        endpoint: panelProbe.endpoint,
+        token: sessionData.token,
+        expected: expectedStatus,
+        userRole,
+      });
+    }
   }
   
   if (testTeamId && ownerEntry) {
@@ -1209,6 +1311,9 @@ function filterReportForPublish(report) {
     'matrixBlockedBy',
     'runInvalid',
     'runInvalidReason',
+    'panelProbesRun',
+    'panelProbesPassed',
+    'panelServerErrors',
   ]);
   
   const filteredIdentity = {};
@@ -1251,6 +1356,32 @@ function filterReportForPublish(report) {
       isNoTeamUser: p.isNoTeamUser,
       contractMismatch: p.contractMismatch,
     })),
+    dashboardPanels: (report.dashboardPanels || []).map(p => ({
+      label: p.label,
+      principal: p.principal,
+      panel: p.panel,
+      endpoint: p.endpoint,
+      expected: p.expected,
+      expectedStatusUsed: p.expectedStatusUsed,
+      status: p.status,
+      code: p.code,
+      ok: p.ok,
+      rowCount: p.rowCount,
+      rowAttribution: p.rowAttribution,
+      isNoTeamUser: p.isNoTeamUser,
+      contractMismatch: p.contractMismatch,
+      serverError: p.serverError,
+    })),
+    serverErrorProbes: (report.serverErrorProbes || []).map(p => ({
+      label: p.label,
+      principal: p.principal,
+      panel: p.panel,
+      endpoint: p.endpoint,
+      status: p.status,
+      code: p.code,
+    })),
+    panelServerErrors: report.panelServerErrors || 0,
+    dashboardPanelNote: report.dashboardPanelNote,
     identity: filteredIdentity,
     diagnostics: report.diagnostics,
     valuesIncluded: false,
@@ -1268,10 +1399,21 @@ async function cleanup() {
   const contractMismatches = report.probes.filter((entry) => entry.contractMismatch).length;
   const total = report.probes.length;
   
+  const panelProbes = report.dashboardPanels || [];
+  const panelProbesRun = panelProbes.length;
+  const panelProbesPassed = panelProbes.filter((entry) => entry.ok).length;
+  const panelServerErrors = panelProbes.filter((entry) => entry.serverError).length;
+  const panelContractMismatches = panelProbes.filter((entry) => entry.contractMismatch).length;
+  const panelUnexpected = panelProbes.filter((entry) => !entry.ok && !entry.serverError && !entry.contractMismatch).length;
+  
   report.probesPassed = passed;
   report.probesTotal = total;
   report.identity.noTeamExpectedStatus = noTeamExpectedStatus;
-  report.identity.contractMismatches = contractMismatches;
+  report.identity.contractMismatches = contractMismatches + panelContractMismatches;
+  report.identity.panelProbesRun = panelProbesRun;
+  report.identity.panelProbesPassed = panelProbesPassed;
+  report.identity.panelServerErrors = panelServerErrors;
+  report.panelServerErrors = panelServerErrors;
   
   const restartCheck = await checkServerRestart();
   if (!restartCheck.valid) {
@@ -1287,13 +1429,24 @@ async function cleanup() {
   const publishReport = filterReportForPublish(report);
   fs.writeFileSync(resultFile, JSON.stringify(publishReport, null, 2));
   log(`probes as expected: ${passed}/${total}`);
+  log(`dashboard panel probes as expected: ${panelProbesPassed}/${panelProbesRun}`);
+  if (panelServerErrors > 0) {
+    log(`MEASURED PRODUCT DEFECT: ${panelServerErrors} dashboard panel dependencies answered 5xx (recorded, not a verification failure)`);
+  }
   if (contractMismatches > 0) {
     log(`CONTRACT MISMATCHES: ${contractMismatches} probes returned 200 when decided contract (NOC-294) requires 403`);
   }
+  if (panelContractMismatches > 0) {
+    log(`CONTRACT MISMATCHES: ${panelContractMismatches} dashboard panel dependencies answered 200 for a no-team identity`);
+  }
   
-  const hasFailures = passed < total || contractMismatches > 0 || restartCheck.valid === false;
+  const hasFailures = passed < total
+    || contractMismatches > 0
+    || panelContractMismatches > 0
+    || panelUnexpected > 0
+    || restartCheck.valid === false;
   if (hasFailures) {
-    throw new Error(`Verification failed: ${total - passed} probes failed, ${contractMismatches} contract mismatches${!restartCheck.valid ? ', run invalid' : ''}`);
+    throw new Error(`Verification failed: ${total - passed} probes failed, ${contractMismatches + panelContractMismatches} contract mismatches, ${panelUnexpected} unexpected dashboard panel answers${!restartCheck.valid ? ', run invalid' : ''}`);
   }
 }
 
@@ -1331,6 +1484,8 @@ module.exports = {
   cleanupTestTeam,
   deleteTeam,
   deleteControlledOwner,
+  probeDashboardPanel,
+  cleanup,
 };
 
 if (require.main === module) {

@@ -118,6 +118,10 @@ jobs:
             jq -r '"- test team removed: \(.identity.testTeamRemoved // false)"' /tmp/report.json
             jq -r '"- full matrix run: \(.identity.fullMatrixRun // false)"' /tmp/report.json
             jq -r '"- run invalid: \(.identity.runInvalid // false)"' /tmp/report.json
+            jq -r '"- dashboard panel probes as expected: \(.identity.panelProbesPassed // 0)/\(.identity.panelProbesRun // 0)"' /tmp/report.json
+            jq -r '"- dashboard panel dependencies that answered 5xx: \(.panelServerErrors // 0)"' /tmp/report.json
+            jq -r '.dashboardPanels[]? | "- panel \(.panel) (\(.principal)) \(.endpoint): expected \(.expected|join("/")) got \(.status)\(if .code then " " + .code else "" end), rows \(if .rowCount == null then "not reported (not a 2xx answer)" else (.rowCount|tostring) end)\(if .serverError then " MEASURED SERVER DEFECT (a 5xx is never a pass)" else "" end)"' /tmp/report.json
+            jq -r '.dashboardPanels[]? | select(.serverError == true) | "::warning::measured product defect: the \(.panel) panel dependency \(.endpoint) answered \(.status) for a \(.principal) identity"' /tmp/report.json || true
             if [ "$(jq -r '.identity.runInvalidReason // ""' /tmp/report.json)" != "" ]; then
               jq -r '"- run invalid reason: \(.identity.runInvalidReason)"' /tmp/report.json
             fi
