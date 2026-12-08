@@ -1,0 +1,125 @@
+name: Deploy Flyby converged tree to staging
+
+# TIR-1930: flyby-web-staging does NOT auto-deploy on pushes to
+# monorepo-candidate (Render deployment records exist only for main), so this
+# ops-repo workflow is the staging trigger path. The cron below is best-effort
+# only - GitHub's scheduler drops most ticks on this account (TIR-414) - the
+# reliable unattended trigger is the Paperclip routine that dispatches this
+# workflow every 15 minutes.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: deploy-flyby-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy monorepo-candidate to flyby-web-staging when it changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      FLYBY_REPO: samuel2064/Flyby
+      FLYBY_BRANCH: monorepo-candidate
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout nightlamp
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Resolve the candidate commit
+        run: |
+          set -euo pipefail
+          sha=""
+          for attempt in 1 2 3 4 5; do
+            sha=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$FLYBY_REPO/commits/$FLYBY_BRANCH" | jq -r '.sha // empty')
+            if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              break
+            fi
+            echo "attempt $attempt: could not resolve the candidate commit, retrying"
+            sleep 10
+          done
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve $FLYBY_BRANCH tip"; exit 1; }
+          echo "FLYBY_SHA=$sha" >> "$GITHUB_ENV"
+          echo "candidate commit: $sha"
+
+      - name: Load the last deployed staging commit
+        id: state
+        uses: actions/cache/restore@v4
+        with:
+          path: .flyby-staging-deploy-state
+          key: flyby-staging-deploy-state-${{ github.run_id }}
+          restore-keys: |
+            flyby-staging-deploy-state-
+
+      - name: Compare with the last deployed staging commit
+        id: compare
+        run: |
+          set -euo pipefail
+          deployed='none'
+          if [ -f .flyby-staging-deploy-state ]; then deployed=$(tr -d '\n' < .flyby-staging-deploy-state); fi
+          echo "last deployed staging commit: $deployed"
+          if [ "$deployed" = "$FLYBY_SHA" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::staging already serves $FLYBY_SHA"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check Flyby CI on the candidate branch
+        id: ci
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          runs=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$FLYBY_REPO/actions/workflows/ci.yml/runs?branch=$FLYBY_BRANCH&per_page=1")
+          conclusion=$(echo "$runs" | jq -r '.workflow_runs[0].conclusion // "none"')
+          head_sha=$(echo "$runs" | jq -r '.workflow_runs[0].head_sha // "none"')
+          echo "latest CI run on $FLYBY_BRANCH: conclusion=$conclusion head=$head_sha"
+          if [ "$head_sha" != "$FLYBY_SHA" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::the latest CI run does not cover the candidate tip yet"
+          elif [ "$conclusion" != "success" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::the latest CI run on $FLYBY_BRANCH is $conclusion; not deploying"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy monorepo-candidate to flyby-web-staging
+        if: steps.ci.outputs.ready == 'true'
+        env:
+          FLYBY_COMMIT: ${{ env.FLYBY_SHA }}
+        run: |
+          set -euo pipefail
+          test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY is missing"; exit 1; }
+          # The script owns all Render 503 resilience (3 retries, backoff 2s/4s/8s,
+          # circuit breaker after 3 consecutive 503s, never crashes on 503).
+          node scripts/deploy-flyby-staging.mjs 2>&1 | tee staging-deploy.log
+
+      - name: Record the deployed staging commit
+        if: steps.ci.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$FLYBY_SHA" > .flyby-staging-deploy-state
+          echo "recorded staging FLYBY_SHA=$FLYBY_SHA"
+
+      - name: Store the deployed staging commit
+        if: steps.ci.outputs.ready == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .flyby-staging-deploy-state
+          key: flyby-staging-deploy-state-${{ github.run_id }}-${{ github.run_attempt }}
