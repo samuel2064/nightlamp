@@ -10,6 +10,7 @@ import { createTestToken, fetchWithoutAuth, TEST_CLERK_USER_ID, TEST_LOCAL_USER_
 const IDENTITIES = [
   'user-start', 'user-resume', 'user-status', 'user-step', 'user-data', 'user-order',
   'user-invalid', 'user-required', 'user-complete', 'user-premature', 'user-dupe',
+  'user-concurrent',
 ];
 
 describe('Onboarding API', () => {
@@ -316,5 +317,49 @@ describe('Onboarding API', () => {
       method: 'POST',
     });
     assert.strictEqual(res.status, 404);
+  });
+
+  it('POST /api/onboarding/:id/complete is atomic under concurrent requests', async () => {
+    const startRes = await callAs('user-concurrent', '/api/onboarding/start', {
+      method: 'POST',
+      body: JSON.stringify({ userId: 'user-concurrent' }),
+    });
+    const { sessionId } = await startRes.json() as any;
+
+    await callAs('user-concurrent', `/api/onboarding/${sessionId}/step`, {
+      method: 'POST',
+      body: JSON.stringify({ step: 'monitor-selection' }),
+    });
+    await callAs('user-concurrent', `/api/onboarding/${sessionId}/step`, {
+      method: 'POST',
+      body: JSON.stringify({ step: 'alert-config' }),
+    });
+    await callAs('user-concurrent', `/api/onboarding/${sessionId}/step`, {
+      method: 'POST',
+      body: JSON.stringify({ step: 'team-invite' }),
+    });
+
+    // Fire 10 concurrent completions against the same session
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        callAs('user-concurrent', `/api/onboarding/${sessionId}/complete`, { method: 'POST' })
+      )
+    );
+
+    const statuses = results.map(r => r.status);
+    const successCount = statuses.filter(s => s === 200).length;
+    const failureCount = statuses.filter(s => s === 400).length;
+
+    // Exactly one completion should succeed; all others should be rejected
+    assert.strictEqual(successCount, 1, `expected exactly 1 success, got ${successCount}`);
+    assert.strictEqual(failureCount, 9, `expected exactly 9 failures, got ${failureCount}`);
+
+    // Verify only one team was created for this session
+    const teams = db.exec('SELECT id FROM teams WHERE name LIKE ?', [`Team-${sessionId.slice(0, 8)}%`]);
+    assert.strictEqual(teams[0].values.length, 1, `expected exactly 1 team row, got ${teams[0].values.length}`);
+
+    // Verify only one membership was created
+    const memberships = db.exec('SELECT COUNT(*) FROM memberships WHERE user_id = ?', ['user-concurrent']);
+    assert.strictEqual(memberships[0].values[0][0], 1, `expected exactly 1 membership row, got ${memberships[0].values[0][0]}`);
   });
 });

@@ -928,7 +928,7 @@ export function startApiServer(db: any, config: ApiConfig): http.Server {
         return;
       }
 
-      if (onboardingApi.handle(req, res, auth)) {
+      if (await onboardingApi.handle(req, res, auth)) {
         return;
       }
 

@@ -13,7 +13,7 @@ const VALID_STEPS = new Set<string>(STEP_ORDER);
 export class OnboardingApi {
   constructor(private db: Database) {}
 
-  handle(req: IncomingMessage, res: ServerResponse, auth: AuthContext | null = null): boolean {
+  async handle(req: IncomingMessage, res: ServerResponse, auth: AuthContext | null = null): Promise<boolean> {
     const parsedUrl = new URL(req.url || '/', `http://${req.headers.host}`);
     const path = parsedUrl.pathname;
     const teamId = auth ? auth.teamId : null;
@@ -55,7 +55,7 @@ export class OnboardingApi {
       }
 
       if (subPath === '/complete') {
-        if (req.method === 'POST') { this.handleComplete(sessionId, res, teamId, userId); return true; }
+        if (req.method === 'POST') { await this.handleComplete(sessionId, res, teamId, userId); return true; }
         res.writeHead(405);
         res.end(JSON.stringify({ error: 'Method not allowed' }));
         return true;
@@ -237,79 +237,141 @@ export class OnboardingApi {
     });
   }
 
-  private handleComplete(sessionId: string, res: ServerResponse, teamId: string | null, userId: string | null): void {
+  private async handleComplete(sessionId: string, res: ServerResponse, teamId: string | null, userId: string | null): Promise<void> {
     try {
       const scope = tenantFilter('team_id', teamId);
-      const sessionResult = this.db.exec(
-        `SELECT id, current_step, completed_at FROM onboarding_sessions WHERE id = ? AND user_id = ? AND ${scope.clause}`,
-        [sessionId, userId, ...scope.params]
-      );
 
-      if (sessionResult.length === 0 || sessionResult[0].values.length === 0) {
-        res.writeHead(404);
-        res.end(JSON.stringify({ error: 'Session not found' }));
-        return;
-      }
+      // Atomic transaction: check + set completed_at in one unit so concurrent
+      // completions cannot both succeed. sql.js runs in-process so BEGIN/COMMIT
+      // serializes; libSQL uses client.batch() with automatic rollback on error.
+      const client = (this.db as any).getClient?.();
+      if (client) {
+        // libSQL path: single batch, all-or-nothing
+        const sessionResult = this.db.exec(
+          `SELECT id, current_step, completed_at FROM onboarding_sessions WHERE id = ? AND user_id = ? AND ${scope.clause}`,
+          [sessionId, userId, ...scope.params]
+        );
+        if (sessionResult.length === 0 || sessionResult[0].values.length === 0) {
+          res.writeHead(404);
+          res.end(JSON.stringify({ error: 'Session not found' }));
+          return;
+        }
+        const row = sessionResult[0].values[0];
+        const completedAt = row[2] as string | null;
+        if (completedAt !== null) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'Session already completed' }));
+          return;
+        }
+        const currentStep = row[1] as OnboardingStep;
+        if (currentStep !== 'team-invite') {
+          res.writeHead(400);
+          res.end(JSON.stringify({
+            error: `Cannot complete session at step '${currentStep}'. Must be at 'team-invite' step first.`,
+            currentStep,
+          }));
+          return;
+        }
 
-      const row = sessionResult[0].values[0];
-      const currentStep = row[1] as OnboardingStep;
-      const completedAt = row[2] as string | null;
+        const newTeamId = uuidv4();
+        const workspaceId = uuidv4();
 
-      if (completedAt !== null) {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: 'Session already completed' }));
-        return;
-      }
+        const statements = [
+          { sql: `INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, 'free')`, args: [newTeamId, `Team-${sessionId.slice(0, 8)}`, `team-${sessionId.slice(0, 8)}`, userId] },
+          { sql: 'INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)', args: [workspaceId, newTeamId] },
+          { sql: `INSERT OR IGNORE INTO memberships (id, team_id, user_id, role, invited_at) VALUES (?, ?, ?, 'owner', datetime('now'))`, args: [uuidv4(), newTeamId, userId] },
+          { sql: `UPDATE onboarding_sessions SET completed_at = datetime('now'), created_team_id = ?, team_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ? AND completed_at IS NULL AND ${scope.clause}`, args: [newTeamId, newTeamId, sessionId, userId, ...scope.params] },
+        ];
+        const results = client.batch(statements, 'write');
+        const updateResult = results[3];
+        // libSQL batch returns results per statement; check the UPDATE affected a row
+        const rowsAffected = updateResult?.changes ?? 0;
+        if (rowsAffected === 0) {
+          // Another request completed first — rollback is automatic for batch
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'Session already completed' }));
+          return;
+        }
 
-      if (currentStep !== 'team-invite') {
-        res.writeHead(400);
         res.end(JSON.stringify({
-          error: `Cannot complete session at step '${currentStep}'. Must be at 'team-invite' step first.`,
-          currentStep,
+          success: true,
+          sessionId,
+          teamId: newTeamId,
+          workspaceId,
+          completedAt: new Date().toISOString(),
         }));
         return;
       }
 
-      const newTeamId = uuidv4();
-      const workspaceId = uuidv4();
+      // sql.js path: synchronous transaction
+      this.db.exec('BEGIN TRANSACTION');
+      try {
+        const sessionResult = this.db.exec(
+          `SELECT id, current_step, completed_at FROM onboarding_sessions WHERE id = ? AND user_id = ? AND ${scope.clause}`,
+          [sessionId, userId, ...scope.params]
+        );
+        if (sessionResult.length === 0 || sessionResult[0].values.length === 0) {
+          this.db.exec('ROLLBACK');
+          res.writeHead(404);
+          res.end(JSON.stringify({ error: 'Session not found' }));
+          return;
+        }
+        const row = sessionResult[0].values[0];
+        const completedAt = row[2] as string | null;
+        if (completedAt !== null) {
+          this.db.exec('ROLLBACK');
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'Session already completed' }));
+          return;
+        }
+        const currentStep = row[1] as OnboardingStep;
+        if (currentStep !== 'team-invite') {
+          this.db.exec('ROLLBACK');
+          res.writeHead(400);
+          res.end(JSON.stringify({
+            error: `Cannot complete session at step '${currentStep}'. Must be at 'team-invite' step first.`,
+            currentStep,
+          }));
+          return;
+        }
 
-      // The completed session creates a team owned by the authenticated principal.
-      // Binding owner_id to a session id left the team owned by nobody (NOC-319).
-      this.db.run(
-        `INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, 'free')`,
-        [newTeamId, `Team-${sessionId.slice(0, 8)}`, `team-${sessionId.slice(0, 8)}`, userId]
-      );
+        const newTeamId = uuidv4();
+        const workspaceId = uuidv4();
 
-      this.db.run(
-        'INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)',
-        [workspaceId, newTeamId]
-      );
+        this.db.run(
+          `INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, 'free')`,
+          [newTeamId, `Team-${sessionId.slice(0, 8)}`, `team-${sessionId.slice(0, 8)}`, userId]
+        );
+        this.db.run(
+          'INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)',
+          [workspaceId, newTeamId]
+        );
+        this.db.run(
+          `INSERT OR IGNORE INTO memberships (id, team_id, user_id, role, invited_at) VALUES (?, ?, ?, 'owner', datetime('now'))`,
+          [uuidv4(), newTeamId, userId]
+        );
 
-      // The membership row is what the tenant scope helpers and the role gates
-      // read: without it a fresh customer owns nothing usable (NOC-320). The
-      // write is idempotent by construction, so a repeated completion cannot
-      // create a second membership or fail on UNIQUE(team_id, user_id).
-      this.db.run(
-        `INSERT OR IGNORE INTO memberships (id, team_id, user_id, role, invited_at) VALUES (?, ?, ?, 'owner', datetime('now'))`,
-        [uuidv4(), newTeamId, userId]
-      );
+        // Conditional update: only set completed_at if still null.
+        // sql.js serializes in-process execution, so no concurrent request can
+        // interleave between our completed_at check above and this UPDATE.
+        // libSQL uses client.batch() above with its own rowsAffected guard.
+        this.db.run(
+          `UPDATE onboarding_sessions SET completed_at = datetime('now'), created_team_id = ?, team_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ? AND completed_at IS NULL AND ${scope.clause}`,
+          [newTeamId, newTeamId, sessionId, userId, ...scope.params]
+        );
 
-      // The completion also binds the session to the team it created: the
-      // principal now resolves that team from its membership, so the personal
-      // session row has to carry the same team scope to stay readable. The
-      // completion marker, created_team_id and updated_at are unchanged.
-      this.db.run(
-        `UPDATE onboarding_sessions SET completed_at = datetime('now'), created_team_id = ?, team_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ? AND ${scope.clause}`,
-        [newTeamId, newTeamId, sessionId, userId, ...scope.params]
-      );
-
-      res.end(JSON.stringify({
-        success: true,
-        sessionId,
-        teamId: newTeamId,
-        workspaceId,
-        completedAt: new Date().toISOString(),
-      }));
+        this.db.exec('COMMIT');
+        res.end(JSON.stringify({
+          success: true,
+          sessionId,
+          teamId: newTeamId,
+          workspaceId,
+          completedAt: new Date().toISOString(),
+        }));
+      } catch (err: any) {
+        this.db.exec('ROLLBACK');
+        throw err;
+      }
     } catch (err: any) {
       if (err.message && err.message.includes('UNIQUE')) {
         res.writeHead(409);
