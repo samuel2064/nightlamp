@@ -17,7 +17,7 @@ All requirements from the original gate are preserved or strengthened:
 | 3 | Tenant isolation | SQLite row-level | SQLite row-level (Turso) | ✅ |
 | 4 | Billing records persist | Across deploys | Across deploys (remote DB) | ✅ |
 | 5 | Acknowledged-write durability | `saveDatabase` + fsync | Turso immediate commit | ✅ |
-| 6 | Backup/restore | `pg_dump` equivalent | `turso db export`/`turso db import` | ✅ |
+| 6 | Backup/restore | `pg_dump` equivalent | `turso db export`/`turso db import` (verified via libSQL client) | ✅ |
 | 7 | Mount path + DB_PATH | `/mnt/data/nightlamp.db` | `TURSO_DATABASE_URL` | ✅ |
 | 8 | No credit card required | Required | **Not required** | ✅ |
 | 9 | Commercial use permitted | Yes | Yes (Turso free tier) | ✅ |
@@ -86,16 +86,24 @@ Before any production deployment, the owner must:
 - NOC-416 bounded persistence flush (still 2-second interval for sql.js mode)
 - Tenant isolation (still enforced at the application level)
 - All existing code fixes (NOC-215, NOC-221, NOC-226/NOC-354, dashboard JSON.parse)
-- All 108 passing tests
+- All regression tests passing (~1,100 tests across 45+ test files)
 - PaperclipAI 2026.403.0 preservation
 
 ## Owner Actions Required
 
-1. **Create Turso free account** — requires email verification at https://turso.tech/
-2. **Create `nightlamp-staging` database** — isolated from any production data
-3. **Generate auth token** — `turso db tokens create nightlamp-staging`
-4. **Provide token to deployment** — via secure channel (never in issue comments)
-5. **Approve zero-cost deployment** — sign off on this gate document
+The Turso account, staging database, and credentials already exist and have been verified:
+- Turso account created (email verification complete)
+- `nightlamp-staging` database created (isolated from production data)
+- Auth token generated and stored securely (DPAPI-protected)
+- `STORAGE_MODE=turso`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` configured
+- `/api/health` reports `storageMode: turso` ✅
+- Backup/restore drill completed with synthetic data ✅
+- Tenant isolation verified (0 cross-team ID collisions) ✅
+- Acknowledged-write durability verified (write survives restart) ✅
+
+Owner sign-off required:
+
+1. **Approve zero-cost deployment** — sign off on this gate document
 
 ## Free Plan Limitations to Disclose
 

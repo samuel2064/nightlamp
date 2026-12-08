@@ -53,8 +53,11 @@ export async function createConnection(config: DatabaseConfig): Promise<Database
     try {
       return await createPostgresConnection(config.databaseUrl!);
     } catch (error) {
-      // Postgres unreachable: fall back to sqlite so the API can still serve
-      // (NOC-416 health-report test exercises this path).
+      // Postgres unreachable: fall back to sqlite only in non-production.
+      // Production must fail safely when its configured database is unavailable.
+      if (isProduction()) {
+        throw error;
+      }
       console.warn('[Nightlamp] Postgres unreachable, falling back to sqlite:', (error as Error).message);
       return createSqliteConnection(getSqliteDatabasePath());
     }

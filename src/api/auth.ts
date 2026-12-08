@@ -317,7 +317,7 @@ export function extractBearerToken(headers: IncomingHttpHeaders): string | null 
 }
 
 export async function upsertUser(db: Database, claims: VerifiedTokenClaims): Promise<{ id: string; email: string }> {
-  const existing = await qExecAsync(db, 'SELECT id, email FROM users WHERE clerk_user_id = ?', [claims.sub]);
+  const existing = normalizeExecResult(await db.exec('SELECT id, email FROM users WHERE clerk_user_id = ?', [claims.sub]));
   const existingRows = existing.values ?? [];
   if (existingRows.length > 0) {
     const id = existingRows[0][0] as string;
@@ -335,21 +335,9 @@ export async function upsertUser(db: Database, claims: VerifiedTokenClaims): Pro
   return { id, email };
 }
 
-export function qExec(db: Database, sql: string, args?: any[]): any {
-  const result = (db as any)['exec'](sql, args);
-  if (result instanceof Promise) {
-    throw new Error('qExec used without await on async db.exec');
-  }
-  return result;
-}
-
-export async function qExecAsync(db: Database, sql: string, args?: any[]): Promise<any> {
-  const result = (db as any)['exec'](sql, args);
-  if (result instanceof Promise) {
-    return await result;
-  }
+export function normalizeExecResult(result: any): { columns: string[]; values: any[][] } {
   // sql.js exec() returns [{columns, values}] for rows, [] for no rows.
-  // TursoAdapter run method returns {columns, values}.
+  // TursoAdapter exec() returns {columns, values}.
   // Normalize both to {columns, values} so callers can use result.values uniformly.
   if (Array.isArray(result)) {
     if (result.length > 0 && result[0] && result[0].values !== undefined) {
@@ -370,7 +358,7 @@ export async function qRun(db: Database, sql: string, args?: any[]): Promise<voi
 
 async function buildAuthContext(db: Database, claims: VerifiedTokenClaims, token: string, req: IncomingMessage): Promise<AuthContext> {
   const user = await upsertUser(db, claims);
-  const memberships = await qExecAsync(db, 'SELECT team_id, role FROM memberships WHERE user_id = ? ORDER BY team_id', [user.id]);
+  const memberships = normalizeExecResult(await db.exec('SELECT team_id, role FROM memberships WHERE user_id = ? ORDER BY team_id', [user.id]));
   const available = memberships.values && memberships.values.length > 0
     ? memberships.values.map((row: any) => ({ teamId: row[0] as string, role: row[1] as TeamRole }))
     : [];
@@ -388,7 +376,7 @@ async function buildAuthContext(db: Database, claims: VerifiedTokenClaims, token
       : undefined;
 
   if (requestedTeam && !membership) {
-    const team = await qExecAsync(db, 'SELECT id FROM teams WHERE id = ? OR slug = ?', [requestedTeam, requestedTeam]);
+    const team = normalizeExecResult(await db.exec('SELECT id FROM teams WHERE id = ? OR slug = ?', [requestedTeam, requestedTeam]));
     if (team.values && team.values.length > 0) {
       const teamId = team.values[0][0] as string;
       membership = available.find((entry: any) => entry.teamId === teamId);
@@ -419,7 +407,7 @@ export async function authenticateRequestAsync(db: Database, req: IncomingMessag
 }
 
 export async function getTeamRole(db: Database, userId: string, teamId: string): Promise<TeamRole | null> {
-  const result = await qExecAsync(db, 'SELECT role FROM memberships WHERE user_id = ? AND team_id = ?', [userId, teamId]);
+  const result = normalizeExecResult(await db.exec('SELECT role FROM memberships WHERE user_id = ? AND team_id = ?', [userId, teamId]));
   if (!result.values || result.values.length === 0) return null;
   return result.values[0][0] as TeamRole;
 }
@@ -428,7 +416,7 @@ export async function assertTeamMembership(db: Database, userId: string, teamId:
   const role = await getTeamRole(db, userId, teamId);
   if (role) return role;
 
-  const owned = await qExecAsync(db, 'SELECT id FROM teams WHERE id = ? AND owner_id = ?', [teamId, userId]);
+  const owned = normalizeExecResult(await db.exec('SELECT id FROM teams WHERE id = ? AND owner_id = ?', [teamId, userId]));
   if (owned.values && owned.values.length > 0) return 'owner';
 
   throw new ApiAuthError('Access to this organization is forbidden', 403, 'FORBIDDEN');
