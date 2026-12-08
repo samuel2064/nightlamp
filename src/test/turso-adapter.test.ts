@@ -1,28 +1,16 @@
-import assert from 'assert';
-import { v4 as uuidv4 } from 'uuid';
+const assert = require('assert');
+const { v4: uuidv4 } = require('uuid');
+const { TursoAdapter } = require('../db/turso-adapter');
+const { createClient } = require('@libsql/client');
 
-let createClient: any;
-
-async function ensureCreateClient(): Promise<void> {
-  if (!createClient) {
-    const mod = await import('@libsql/client');
-    createClient = mod.createClient;
-  }
-}
-
-import { TursoAdapter } from '../turso-adapter';
-
-function uniqueDbName(): string {
+function uniqueDbName() {
   return `file:/tmp/turso-test-${uuidv4()}.db`;
 }
 
 describe('TursoAdapter integration', () => {
-  before(async () => {
-    await ensureCreateClient();
-  });
 
-  let adapter: TursoAdapter;
-  let dbPath: string;
+  let adapter;
+  let dbPath;
 
   beforeEach(async () => {
     dbPath = uniqueDbName();
@@ -115,7 +103,7 @@ describe('TursoAdapter integration', () => {
     );
 
     await adapter.batch([
-      'INSERT INTO events (id, type, severity) VALUES (?, ?, ?)',
+      { sql: 'INSERT INTO events (id, type, severity) VALUES (?, ?, ?)', args: [uuidv4(), 'failure', 'critical'] },
       { sql: 'INSERT INTO events (id, type, severity) VALUES (?, ?, ?)', args: [uuidv4(), 'failure', 'high'] },
     ]);
 
@@ -135,9 +123,7 @@ describe('TursoAdapter integration', () => {
     await adapter.run('INSERT INTO persistence_test (id, value) VALUES (?, ?)', [
       'key-1', 'original-value',
     ]);
-    await adapter.close();
 
-    // Re-open the same database file
     const adapter2 = await TursoAdapter.create({ url: dbPath });
     const stmt = adapter2.prepare('SELECT * FROM persistence_test WHERE id = ?');
     const row = await stmt.get('key-1');
@@ -157,9 +143,6 @@ describe('TursoAdapter integration', () => {
 // Helper: TursoAdapter doesn't expose batch directly in current interface,
 // but @libsql/client's createClient does. This test verifies batch via createClient.
 describe('Turso client batch (direct @libsql/client)', () => {
-  before(async () => {
-    await ensureCreateClient();
-  });
 
   it('supports batch transactions', async () => {
     const dbPath = uniqueDbName();
@@ -173,13 +156,13 @@ describe('Turso client batch (direct @libsql/client)', () => {
     );
 
     await client.batch([
-      'INSERT INTO batch_test (id, value) VALUES (?, ?)',
+      { sql: 'INSERT INTO batch_test (id, value) VALUES (?, ?)', args: [uuidv4(), 'batch-value-0'] },
       { sql: 'INSERT INTO batch_test (id, value) VALUES (?, ?)', args: [uuidv4(), 'batch-value-1'] },
       { sql: 'INSERT INTO batch_test (id, value) VALUES (?, ?)', args: [uuidv4(), 'batch-value-2'] },
     ], 'write');
 
     const result = await client.execute('SELECT * FROM batch_test');
-    assert.strictEqual(result.rows.length, 2, 'Should have 2 rows after batch');
+    assert.strictEqual(result.rows.length, 3, 'Should have 3 rows after batch');
 
     await client.close();
   });

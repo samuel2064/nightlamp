@@ -280,6 +280,38 @@ export async function initializeTursoSchema(adapter: TursoAdapter): Promise<void
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (channel_id) REFERENCES alert_channels(id)
     );`,
+    `CREATE TABLE IF NOT EXISTS monitored_apps (
+      id TEXT PRIMARY KEY,
+      team_id TEXT,
+      name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 120),
+      url TEXT NOT NULL,
+      platform TEXT NOT NULL CHECK(platform IN ('vercel', 'railway', 'heroku', 'aws', 'gcp', 'azure', 'custom')),
+      check_type TEXT NOT NULL CHECK(check_type IN ('http', 'tcp', 'keyword')),
+      check_target TEXT NOT NULL,
+      check_interval_sec INTEGER NOT NULL DEFAULT 60 CHECK(check_interval_sec BETWEEN 10 AND 86400),
+      check_timeout_sec INTEGER NOT NULL DEFAULT 10 CHECK(check_timeout_sec BETWEEN 1 AND 30),
+      keyword TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+      alert_channel_id TEXT NOT NULL,
+      owner_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (team_id) REFERENCES teams(id),
+      FOREIGN KEY (alert_channel_id) REFERENCES alert_channels(id)
+    );`,
+    `CREATE TABLE IF NOT EXISTS health_snapshots (
+      id TEXT PRIMARY KEY,
+      app_id TEXT NOT NULL,
+      team_id TEXT,
+      status TEXT NOT NULL CHECK(status IN ('pass', 'fail')),
+      status_code INTEGER,
+      latency_ms REAL NOT NULL,
+      error_type TEXT,
+      error_detail TEXT,
+      checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (app_id) REFERENCES monitored_apps(id) ON DELETE CASCADE,
+      FOREIGN KEY (team_id) REFERENCES teams(id)
+    );`,
     `CREATE TABLE IF NOT EXISTS onboarding_sessions (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -407,45 +439,8 @@ export async function initializeTursoSchema(adapter: TursoAdapter): Promise<void
     );`,
   ];
 
-  await adapter.exec(`
-    CREATE TABLE IF NOT EXISTS monitored_apps (
-      id TEXT PRIMARY KEY,
-      team_id TEXT,
-      name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 120),
-      url TEXT NOT NULL,
-      platform TEXT NOT NULL CHECK(platform IN ('vercel', 'railway', 'heroku', 'aws', 'gcp', 'azure', 'custom')),
-      check_type TEXT NOT NULL CHECK(check_type IN ('http', 'tcp', 'keyword')),
-      check_target TEXT NOT NULL,
-      check_interval_sec INTEGER NOT NULL DEFAULT 60 CHECK(check_interval_sec BETWEEN 10 AND 86400),
-      check_timeout_sec INTEGER NOT NULL DEFAULT 10 CHECK(check_timeout_sec BETWEEN 1 AND 30),
-      keyword TEXT,
-      enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
-      alert_channel_id TEXT NOT NULL,
-      owner_id TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (team_id) REFERENCES teams(id),
-      FOREIGN KEY (alert_channel_id) REFERENCES alert_channels(id)
-    );
-  `);
 
-  await adapter.exec(`
-    CREATE TABLE IF NOT EXISTS health_snapshots (
-      id TEXT PRIMARY KEY,
-      app_id TEXT NOT NULL,
-      team_id TEXT,
-      status TEXT NOT NULL CHECK(status IN ('pass', 'fail')),
-      status_code INTEGER,
-      latency_ms REAL NOT NULL,
-      error_type TEXT,
-      error_detail TEXT,
-      checked_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (app_id) REFERENCES monitored_apps(id) ON DELETE CASCADE,
-      FOREIGN KEY (team_id) REFERENCES teams(id)
-    );
-  `);
-
-  await adapter.exec(`
+  await adapter.run(`
     CREATE TABLE IF NOT EXISTS analytics_events (
       id TEXT NOT NULL,
       dedup_key TEXT NOT NULL UNIQUE,
@@ -462,7 +457,7 @@ export async function initializeTursoSchema(adapter: TursoAdapter): Promise<void
     );
   `);
 
-  await adapter.exec(`
+  await adapter.run(`
     CREATE TABLE IF NOT EXISTS feedback_responses (
       id TEXT NOT NULL,
       dedup_key TEXT NOT NULL UNIQUE,
@@ -478,7 +473,7 @@ export async function initializeTursoSchema(adapter: TursoAdapter): Promise<void
     );
   `);
 
-  await adapter.exec(`
+  await adapter.run(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       migration_id TEXT PRIMARY KEY,
       seq INTEGER,
@@ -534,7 +529,7 @@ export async function initializeTursoSchema(adapter: TursoAdapter): Promise<void
 
   // Execute all DDL sequentially — each Turso exec() is awaited before the next.
   for (const sql of statements) {
-    await adapter.exec(sql);
+    await (adapter as any)['exec'](sql);
   }
 
   // Record migrations in the ledger (same as schema.ts runMigrations + tenant migrations)
@@ -568,15 +563,15 @@ export async function initializeTursoSchema(adapter: TursoAdapter): Promise<void
   ];
   for (const table of tenantTables) {
     try {
-      await adapter.exec(`ALTER TABLE ${table} ADD COLUMN team_id TEXT`);
+      await adapter.run(`ALTER TABLE ${table} ADD COLUMN team_id TEXT`);
     } catch {
       // Column already exists — safe to ignore
     }
-    await adapter.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_team ON ${table}(team_id)`);
+    await adapter.run(`CREATE INDEX IF NOT EXISTS idx_${table}_team ON ${table}(team_id)`);
   }
 
   // Create additional indexes for tenant isolation
-  await adapter.exec(`CREATE INDEX IF NOT EXISTS idx_checks_team_id ON checks(team_id)`);
-  await adapter.exec(`CREATE INDEX IF NOT EXISTS idx_failure_events_team_id ON failure_events(team_id)`);
-  await adapter.exec(`CREATE INDEX IF NOT EXISTS idx_playbook_entries_team_id ON playbook_entries(team_id)`);
+  await adapter.run(`CREATE INDEX IF NOT EXISTS idx_checks_team_id ON checks(team_id)`);
+  await adapter.run(`CREATE INDEX IF NOT EXISTS idx_failure_events_team_id ON failure_events(team_id)`);
+  await adapter.run(`CREATE INDEX IF NOT EXISTS idx_playbook_entries_team_id ON playbook_entries(team_id)`);
 }

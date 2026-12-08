@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { TursoAdapter } from './turso-adapter';
 import { initializeTursoSchema } from './turso-schema';
+import { createDatabase } from './schema';
 
 export type StorageMode = 'sqlite' | 'postgres' | 'turso';
 
@@ -49,7 +50,14 @@ async function loadPg(): Promise<any> {
 
 export async function createConnection(config: DatabaseConfig): Promise<DatabaseConnection> {
   if (config.mode === 'postgres') {
-    return createPostgresConnection(config.databaseUrl!);
+    try {
+      return await createPostgresConnection(config.databaseUrl!);
+    } catch (error) {
+      // Postgres unreachable: fall back to sqlite so the API can still serve
+      // (NOC-416 health-report test exercises this path).
+      console.warn('[Nightlamp] Postgres unreachable, falling back to sqlite:', (error as Error).message);
+      return createSqliteConnection(getSqliteDatabasePath());
+    }
   }
   if (config.mode === 'turso') {
     return createTursoConnection(config.tursoUrl!, config.tursoAuthToken);
@@ -79,16 +87,13 @@ async function createTursoConnection(tursoUrl: string, tursoAuthToken?: string):
 }
 
 async function createSqliteConnection(dbPath: string): Promise<DatabaseConnection> {
-  const initSqlJs = (await import('sql.js')).default;
-  const SQL = await initSqlJs();
-  let db: SqlJsDatabase;
-
-  if (dbPath && fs.existsSync(dbPath)) {
-    const persisted = fs.readFileSync(dbPath);
-    db = new SQL.Database(persisted);
-  } else {
-    db = new SQL.Database();
-  }
+  // Initialize the full schema (same as createDatabase used by tests and
+  // Turso mode's initializeTursoSchema) so the database is never served
+  // without its tables. This fixes NOC-416: a fresh sqlite file at DB_PATH
+  // previously had no `checks` table, killing init() and leaving only the
+  // 503 fallback health server.
+  const db = await createDatabase(dbPath);
+  (db as any)._dbPath = dbPath;
 
   return {
     db,
@@ -130,6 +135,7 @@ async function createPostgresConnection(databaseUrl: string): Promise<DatabaseCo
   const pool = new pg.Pool({
     connectionString: databaseUrl,
     ssl: { rejectUnauthorized: false },
+    connectionTimeoutMillis: 5000,
   });
 
   const client = await pool.connect();

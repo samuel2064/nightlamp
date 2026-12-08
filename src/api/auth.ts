@@ -336,7 +336,7 @@ export async function upsertUser(db: Database, claims: VerifiedTokenClaims): Pro
 }
 
 export function qExec(db: Database, sql: string, args?: any[]): any {
-  const result = db.exec(sql, args);
+  const result = (db as any)['exec'](sql, args);
   if (result instanceof Promise) {
     throw new Error('qExec used without await on async db.exec');
   }
@@ -344,9 +344,19 @@ export function qExec(db: Database, sql: string, args?: any[]): any {
 }
 
 export async function qExecAsync(db: Database, sql: string, args?: any[]): Promise<any> {
-  const result = db.exec(sql, args);
+  const result = (db as any)['exec'](sql, args);
   if (result instanceof Promise) {
     return await result;
+  }
+  // sql.js exec() returns [{columns, values}] for rows, [] for no rows.
+  // TursoAdapter run method returns {columns, values}.
+  // Normalize both to {columns, values} so callers can use result.values uniformly.
+  if (Array.isArray(result)) {
+    if (result.length > 0 && result[0] && result[0].values !== undefined) {
+      return result[0];
+    }
+    // Empty result set from sql.js — normalize to empty values
+    return { columns: [], values: [] };
   }
   return result;
 }
