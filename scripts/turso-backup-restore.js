@@ -16,7 +16,8 @@ if (!SOURCE_URL || !SOURCE_TOKEN) {
   process.exit(1);
 }
 
-const MODE = process.argv[2] || 'backup'; // backup | verify
+const MODE = process.argv[2] || 'verify'; // verify | backup-restore
+const TARGET_PATH = process.argv[3]; // local SQLite file path for restore target
 
 async function getAllTables(client) {
   const result = await client.execute(
@@ -94,9 +95,113 @@ async function verify() {
   }
 }
 
+async function backupRestore() {
+  if (!TARGET_PATH) {
+    console.error('ERROR: backup-restore mode requires a target SQLite file path');
+    console.error('Usage: node scripts/turso-backup-restore.js backup-restore <target-sqlite-path>');
+    process.exit(1);
+  }
+
+  console.log('=== Turso Backup & Restoration Drill ===');
+  console.log('Source (Turso):', SOURCE_URL);
+  console.log('Target (isolated SQLite):', TARGET_PATH);
+
+  const source = createClient({ url: SOURCE_URL, authToken: SOURCE_TOKEN });
+
+  // Step 1: Backup - extract all data from Turso
+  const tables = await getAllTables(source);
+  console.log(`\nBackup: ${tables.length} tables found`);
+
+  const backup = {};
+  let totalRows = 0;
+  for (const table of tables) {
+    const schema = await getTableSchema(source, table);
+    const rows = await getAllRows(source, table);
+    const count = await getRowCount(source, table);
+    backup[table] = { schema, rows, count };
+    totalRows += count;
+    console.log(`  ${table}: ${count} rows backed up`);
+  }
+  console.log(`\nTotal backed up: ${totalRows} rows`);
+
+  // Step 2: Restore - create isolated SQLite database and import all data
+  const SQL = await (await import('sql.js')).default();
+  const db = new SQL.Database();
+
+  // Recreate schema
+  for (const table of tables) {
+    const { schema } = backup[table];
+    if (schema) {
+      try {
+        db.run(schema);
+      } catch (e) {
+        console.warn(`  Schema create warning for ${table}: ${e.message}`);
+      }
+    }
+  }
+
+  // Insert all rows
+  for (const table of tables) {
+    const { rows } = backup[table];
+    if (rows.length === 0) continue;
+
+    const cols = Object.keys(rows[0]);
+    const placeholders = cols.map(() => '?').join(', ');
+    const stmt = db.prepare(`INSERT INTO "${table}" (${cols.map(c => `"${c}"`).join(', ')}) VALUES (${placeholders})`);
+    for (const row of rows) {
+      stmt.run(cols.map(c => row[c]));
+    }
+    stmt.free();
+    console.log(`  Restored ${table}: ${rows.length} rows`);
+  }
+
+  // Step 3: Verify restoration integrity
+  let restoredRows = 0;
+  const integrityOk = [];
+  for (const table of tables) {
+    const result = db.exec(`SELECT COUNT(*) AS cnt FROM "${table}"`);
+    const count = result[0]?.values?.[0]?.[0] ?? 0;
+    const original = backup[table].count;
+    const match = count === original;
+    integrityOk.push(match);
+    restoredRows += Number(count);
+    console.log(`  Verify ${table}: ${count} rows (original: ${original}) ${match ? 'OK' : 'MISMATCH'}`);
+  }
+
+  const allMatch = integrityOk.every(Boolean);
+  console.log(`\nRestoration integrity: ${allMatch ? 'PASS — all row counts match' : 'FAIL — row count mismatch'}`);
+  console.log(`Total restored: ${restoredRows} rows`);
+
+  // Step 4: Verify tenant isolation in restored database
+  try {
+    const crossResult = db.exec(
+      "SELECT COUNT(*) AS cnt FROM failure_events fe1 JOIN failure_events fe2 ON fe1.team_id != fe2.team_id WHERE fe1.id = fe2.id"
+    );
+    const crossTeam = crossResult[0]?.values?.[0]?.[0] ?? 0;
+    console.log(`Cross-team ID collisions in restored DB: ${crossTeam} (should be 0)`);
+  } catch (e) {
+    console.log(`Tenant isolation check in restored DB skipped: ${e.message}`);
+  }
+
+  // Step 5: Save the isolated database to file
+  const fs = require('fs');
+  const data = db.export();
+  fs.writeFileSync(TARGET_PATH, data);
+  console.log(`\nIsolated database written to: ${TARGET_PATH}`);
+  console.log(`Backup and restoration drill: ${allMatch ? 'PASS' : 'FAIL'}`);
+  db.close();
+
+  if (!allMatch) process.exit(1);
+}
+
 if (MODE === 'verify') {
   verify().catch((e) => {
     console.error('Verification failed:', e);
+    process.exit(1);
+  });
+} else if (MODE === 'backup-restore') {
+  backupRestore().catch((e) => {
+    console.error('Backup/restore failed:', e);
     process.exit(1);
   });
 } else {
