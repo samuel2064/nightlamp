@@ -14,6 +14,7 @@ import { classifyFailure, FailureType } from '../classifier';
 import { getOrCreatePlaybookEntry, writePlaybookFile } from '../playbook';
 import { runRemediation } from '../remediation/engine';
 import { evaluateAndNotify } from '../alerting';
+import { normalizeExecResult } from '../api/auth';
 
 export {
   assertTargetAllowed,
@@ -64,15 +65,15 @@ export function ensureCheck(
   config: object
 ): string {
   const configJson = JSON.stringify(config);
-  const existing = db.exec(
+  const existing = normalizeExecResult(db.exec(
     'SELECT id, config FROM checks WHERE source = ? AND name = ? ORDER BY created_at ASC, id ASC LIMIT 1',
     [source, name]
-  );
+  ));
 
   let checkId: string;
-  if (existing.length > 0 && existing[0].values.length > 0) {
-    checkId = existing[0].values[0][0] as string;
-    const previousConfig = existing[0].values[0][1] as string;
+  if (existing.values && existing.values.length > 0) {
+    checkId = existing.values[0][0] as string;
+    const previousConfig = existing.values[0][1] as string;
     if (previousConfig !== configJson) {
       db.run(
         `UPDATE checks SET config = ?, enabled = 1, updated_at = datetime('now') WHERE id = ?`,
@@ -101,13 +102,13 @@ export function ensureCheck(
  * (source, name). Older deployments created one row per poll interval.
  */
 export function deduplicateChecks(db: Database): number {
-  const result = db.exec(
+  const result = normalizeExecResult(db.exec(
     'SELECT id, source, name, enabled FROM checks ORDER BY created_at ASC, id ASC'
-  );
-  if (result.length === 0 || result[0].values.length === 0) return 0;
+  ));
+  if (!result.values || result.values.length === 0) return 0;
 
   const groups = new Map<string, { id: string; enabled: boolean }[]>();
-  for (const row of result[0].values) {
+  for (const row of result.values) {
     const key = `${row[1]}\u0000${row[2]}`;
     const group = groups.get(key) || [];
     group.push({ id: row[0] as string, enabled: Number(row[3]) === 1 });
@@ -129,13 +130,13 @@ export function deduplicateChecks(db: Database): number {
 
 /** Disable monitors whose stored config still contains placeholder credentials. */
 export function disablePlaceholderChecks(db: Database): number {
-  const result = db.exec(
+  const result = normalizeExecResult(db.exec(
     'SELECT id, source, config FROM checks WHERE enabled = 1'
-  );
-  if (result.length === 0 || result[0].values.length === 0) return 0;
+  ));
+  if (!result.values || result.values.length === 0) return 0;
 
   let disabled = 0;
-  for (const row of result[0].values) {
+  for (const row of result.values) {
     const id = row[0] as string;
     const source = row[1] as string;
     let config: CheckConfigLike | null = null;
