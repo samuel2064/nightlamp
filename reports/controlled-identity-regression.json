@@ -6,9 +6,9 @@
         200,
         201
       ],
-      "status": 200,
-      "code": null,
-      "ok": true
+      "status": 500,
+      "code": "TEAM_CREATE_FAILED",
+      "ok": false
     },
     {
       "label": "the created team owner is bound to the authenticated token",
@@ -16,239 +16,42 @@
         200,
         201
       ],
+      "status": 500,
+      "code": "OWNER_NOT_BOUND",
+      "ok": false
+    },
+    {
+      "label": "a signed-in no-team can list the events",
+      "expected": [
+        403
+      ],
+      "expectedStatusUsed": 403,
       "status": 200,
       "code": null,
-      "ok": true
-    },
-    {
-      "label": "a member cannot promote itself to owner",
-      "test": "self-promotion-to-owner",
-      "expected": [
-        403
-      ],
-      "status": 403,
-      "code": "FORBIDDEN",
-      "ok": true
-    },
-    {
-      "label": "a member cannot promote itself to admin",
-      "test": "self-promotion-to-admin",
-      "expected": [
-        403
-      ],
-      "status": 403,
-      "code": "FORBIDDEN",
-      "ok": true
-    },
-    {
-      "label": "a member cannot add another member",
-      "test": "member-add-member",
-      "expected": [
-        403
-      ],
-      "status": 403,
-      "code": "FORBIDDEN",
-      "ok": true
-    },
-    {
-      "label": "a member cannot remove itself",
-      "test": "member-remove-self",
-      "expected": [
-        403
-      ],
-      "status": 403,
-      "code": "FORBIDDEN",
-      "ok": true
-    },
-    {
-      "label": "a member cannot rewrite the team",
-      "test": "member-rewrite-team",
-      "expected": [
-        403
-      ],
-      "status": 403,
-      "code": "FORBIDDEN",
-      "ok": true
-    },
-    {
-      "label": "a member cannot delete the team",
-      "test": "member-delete-team",
-      "expected": [
-        403
-      ],
-      "status": 403,
-      "code": "FORBIDDEN",
-      "ok": true
-    },
-    {
-      "label": "a member cannot create an admin invitation",
-      "test": "member-create-admin-invitation",
-      "expected": [
-        403
-      ],
-      "status": 403,
-      "code": "FORBIDDEN",
-      "ok": true
-    },
-    {
-      "label": "a member cannot reach the admin endpoint",
-      "test": "member-admin-endpoint",
-      "expected": [
-        403
-      ],
-      "status": 403,
-      "code": "FORBIDDEN",
-      "ok": true
-    },
-    {
-      "label": "a member cannot reach a team it does not belong to",
-      "test": "unknown-team",
-      "expected": [
-        404
-      ],
-      "status": 404,
-      "ok": true
-    },
-    {
-      "label": "non-member-target",
-      "test": "non-member-target",
-      "expected": [
-        403
-      ],
-      "status": 403,
-      "code": "FORBIDDEN",
-      "ok": true
-    },
-    {
-      "label": "the owner gets a truthful 404 for a target that does not exist",
-      "test": "owner-non-member-target",
-      "expected": [
-        404
-      ],
-      "status": 404,
-      "ok": true
-    },
-    {
-      "label": "the member role persists after the attempts",
-      "test": "member-role-persists",
-      "expected": [
-        "member"
-      ],
-      "status": 200,
-      "code": "member",
-      "ok": true
-    },
-    {
-      "label": "approving an unknown run does not claim success",
-      "test": "approve-unknown-run",
-      "expected": [
-        400,
-        404
-      ],
-      "status": 400,
-      "ok": true
-    },
-    {
-      "label": "rejecting an unknown run does not claim success",
-      "test": "reject-unknown-run",
-      "expected": [
-        400,
-        404
-      ],
-      "status": 400,
-      "ok": true
-    },
-    {
-      "label": "retrying an unknown run does not claim success",
-      "test": "retry-unknown-run",
-      "expected": [
-        400,
-        404
-      ],
-      "status": 400,
-      "ok": true
-    },
-    {
-      "label": "an unknown action is rejected without claiming success",
-      "test": "unknown-action-rejected",
-      "expected": [
-        400,
-        404
-      ],
-      "status": 400,
-      "ok": true
-    },
-    {
-      "label": "a signed-in team-member can list the events",
-      "expected": [
-        200
-      ],
-      "expectedStatusUsed": 200,
-      "status": 200,
-      "code": null,
-      "ok": true,
+      "ok": false,
       "foreignRows": 0,
       "ownRows": 0,
       "personalRows": 0,
-      "isNoTeamUser": false,
-      "contractMismatch": false
+      "isNoTeamUser": true,
+      "contractMismatch": true
     },
     {
-      "label": "a signed-in team-member can list the remediation runs",
+      "label": "a signed-in no-team can list the remediation runs",
       "expected": [
-        200
+        403
       ],
-      "expectedStatusUsed": 200,
+      "expectedStatusUsed": 403,
       "status": 200,
       "code": null,
-      "ok": true,
+      "ok": false,
       "foreignRows": 0,
       "ownRows": 0,
       "personalRows": 0,
-      "isNoTeamUser": false,
-      "contractMismatch": false
+      "isNoTeamUser": true,
+      "contractMismatch": true
     },
     {
-      "label": "acknowledging an event that does not exist answers 404 for team-member",
-      "expected": [
-        404
-      ],
-      "status": 404,
-      "code": null,
-      "ok": true
-    },
-    {
-      "label": "a signed-in team-member can list the events",
-      "expected": [
-        200
-      ],
-      "expectedStatusUsed": 200,
-      "status": 200,
-      "code": null,
-      "ok": true,
-      "foreignRows": 0,
-      "ownRows": 0,
-      "personalRows": 0,
-      "isNoTeamUser": false,
-      "contractMismatch": false
-    },
-    {
-      "label": "a signed-in team-member can list the remediation runs",
-      "expected": [
-        200
-      ],
-      "expectedStatusUsed": 200,
-      "status": 200,
-      "code": null,
-      "ok": true,
-      "foreignRows": 0,
-      "ownRows": 0,
-      "personalRows": 0,
-      "isNoTeamUser": false,
-      "contractMismatch": false
-    },
-    {
-      "label": "acknowledging an event that does not exist answers 404 for team-member",
+      "label": "acknowledging an event that does not exist answers 404 for no-team",
       "expected": [
         404
       ],
@@ -291,117 +94,156 @@
       "expected": [
         404
       ],
-      "status": 404,
-      "code": null,
-      "ok": true
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": false
+    },
+    {
+      "label": "a signed-in no-team can list the events",
+      "expected": [
+        403
+      ],
+      "expectedStatusUsed": 403,
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true,
+      "foreignRows": 0,
+      "ownRows": 0,
+      "personalRows": 0,
+      "isNoTeamUser": true,
+      "contractMismatch": false
+    },
+    {
+      "label": "a signed-in no-team can list the remediation runs",
+      "expected": [
+        403
+      ],
+      "expectedStatusUsed": 403,
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": true,
+      "foreignRows": 0,
+      "ownRows": 0,
+      "personalRows": 0,
+      "isNoTeamUser": true,
+      "contractMismatch": false
+    },
+    {
+      "label": "acknowledging an event that does not exist answers 404 for no-team",
+      "expected": [
+        404
+      ],
+      "status": 403,
+      "code": "FORBIDDEN",
+      "ok": false
     }
   ],
   "dashboardPanels": [
     {
-      "label": "the apps panel dependency /api/check-results for a signed-in team-member",
-      "principal": "team-member",
+      "label": "the apps panel dependency /api/check-results for a signed-in no-team",
+      "principal": "no-team",
       "panel": "apps",
       "endpoint": "/api/check-results",
       "expected": [
-        200
+        403
       ],
-      "expectedStatusUsed": 200,
+      "expectedStatusUsed": 403,
       "status": 200,
       "code": null,
-      "ok": true,
+      "ok": false,
       "rowCount": 0,
       "rowAttribution": "not-established",
-      "isNoTeamUser": false,
-      "contractMismatch": false,
+      "isNoTeamUser": true,
+      "contractMismatch": true,
       "serverError": false
     },
     {
-      "label": "the incidents panel dependency /api/events for a signed-in team-member",
-      "principal": "team-member",
+      "label": "the incidents panel dependency /api/events for a signed-in no-team",
+      "principal": "no-team",
       "panel": "incidents",
       "endpoint": "/api/events",
       "expected": [
-        200
+        403
       ],
-      "expectedStatusUsed": 200,
+      "expectedStatusUsed": 403,
       "status": 200,
       "code": null,
-      "ok": true,
+      "ok": false,
       "rowCount": 0,
       "rowAttribution": "not-established",
-      "isNoTeamUser": false,
-      "contractMismatch": false,
+      "isNoTeamUser": true,
+      "contractMismatch": true,
       "serverError": false
     },
     {
-      "label": "the activity panel dependency /api/playbook for a signed-in team-member",
-      "principal": "team-member",
+      "label": "the activity panel dependency /api/playbook for a signed-in no-team",
+      "principal": "no-team",
       "panel": "activity",
       "endpoint": "/api/playbook",
       "expected": [
-        200
+        403
       ],
-      "expectedStatusUsed": 200,
+      "expectedStatusUsed": 403,
       "status": 200,
       "code": null,
-      "ok": true,
+      "ok": false,
       "rowCount": 0,
       "rowAttribution": "not-established",
-      "isNoTeamUser": false,
-      "contractMismatch": false,
+      "isNoTeamUser": true,
+      "contractMismatch": true,
       "serverError": false
     },
     {
-      "label": "the apps panel dependency /api/check-results for a signed-in team-member",
-      "principal": "team-member",
+      "label": "the apps panel dependency /api/check-results for a signed-in no-team",
+      "principal": "no-team",
       "panel": "apps",
       "endpoint": "/api/check-results",
       "expected": [
-        200
+        403
       ],
-      "expectedStatusUsed": 200,
-      "status": 200,
-      "code": null,
+      "expectedStatusUsed": 403,
+      "status": 403,
+      "code": "FORBIDDEN",
       "ok": true,
-      "rowCount": 0,
+      "rowCount": null,
       "rowAttribution": "not-established",
-      "isNoTeamUser": false,
+      "isNoTeamUser": true,
       "contractMismatch": false,
       "serverError": false
     },
     {
-      "label": "the incidents panel dependency /api/events for a signed-in team-member",
-      "principal": "team-member",
+      "label": "the incidents panel dependency /api/events for a signed-in no-team",
+      "principal": "no-team",
       "panel": "incidents",
       "endpoint": "/api/events",
       "expected": [
-        200
+        403
       ],
-      "expectedStatusUsed": 200,
-      "status": 200,
-      "code": null,
+      "expectedStatusUsed": 403,
+      "status": 403,
+      "code": "FORBIDDEN",
       "ok": true,
-      "rowCount": 0,
+      "rowCount": null,
       "rowAttribution": "not-established",
-      "isNoTeamUser": false,
+      "isNoTeamUser": true,
       "contractMismatch": false,
       "serverError": false
     },
     {
-      "label": "the activity panel dependency /api/playbook for a signed-in team-member",
-      "principal": "team-member",
+      "label": "the activity panel dependency /api/playbook for a signed-in no-team",
+      "principal": "no-team",
       "panel": "activity",
       "endpoint": "/api/playbook",
       "expected": [
-        200
+        403
       ],
-      "expectedStatusUsed": 200,
-      "status": 200,
-      "code": null,
+      "expectedStatusUsed": 403,
+      "status": 403,
+      "code": "FORBIDDEN",
       "ok": true,
-      "rowCount": 0,
+      "rowCount": null,
       "rowAttribution": "not-established",
-      "isNoTeamUser": false,
+      "isNoTeamUser": true,
       "contractMismatch": false,
       "serverError": false
     },
@@ -475,30 +317,26 @@
     "controlledOwnerUsed": true,
     "controlledMemberCreated": true,
     "controlledNoTeamCreated": true,
-    "memberIsMember": true,
+    "memberIsMember": false,
     "memberIsOwner": false,
-    "testTeamCreated": true,
-    "teamOwnerBoundToToken": true,
-    "memberAddedToTestTeam": true,
-    "memberJoinedViaInvitation": false,
-    "memberRole": "member",
-    "fullMatrixRun": true,
-    "privilegeProbesRun": 16,
-    "privilegeProbesPassed": 16,
-    "testTeamRemoved": true,
+    "testTeamCreated": false,
+    "matrixBlockedBy": "team creation failed (HTTP 500)",
+    "fullMatrixRun": false,
+    "privilegeProbesRun": 0,
+    "privilegeProbesPassed": 0,
     "controlledOwnerDeleted": true,
     "controlledMemberDeleted": true,
     "controlledNoTeamDeleted": true,
     "noTeamExpectedStatus": 403,
-    "contractMismatches": 0,
+    "contractMismatches": 5,
     "panelProbesRun": 9,
-    "panelProbesPassed": 9,
+    "panelProbesPassed": 6,
     "panelServerErrors": 0,
     "runInvalid": false,
     "runInvalidReason": "no restart detected"
   },
   "diagnostics": [
-    "Initial health check: HTTP 200 (uptimeSeconds: 46072s, bootId: 1796656015998-s51yoxrb)",
+    "Initial health check: HTTP 200 (uptimeSeconds: 20629s, bootId: 1796747700433-52up00kc)",
     "GET the frontend environment variables -> HTTP 200",
     "the frontend publishable key belongs to the Clerk instance: capable-goldfish-98.clerk.accounts.dev",
     "GET the Clerk users -> HTTP 200",
@@ -511,7 +349,7 @@
     "POST a session token for controlled-owner -> HTTP 200",
     "  Token minted successfully for controlled-owner",
     "  Ensuring user <clerk-user> exists in Nightlamp database...",
-    "  GET /api/teams for sync -> HTTP 200",
+    "  GET /api/teams for sync -> HTTP 500",
     "  the identity has access to 0 team(s)",
     "POST create controlled member user with a verified address -> HTTP 422, retrying without the verified flag",
     "POST create controlled member user -> HTTP 200",
@@ -520,7 +358,7 @@
     "POST a session token for controlled-member -> HTTP 200",
     "  Token minted successfully for controlled-member",
     "  Ensuring user <clerk-user> exists in Nightlamp database...",
-    "  GET /api/teams for sync -> HTTP 200",
+    "  GET /api/teams for sync -> HTTP 500",
     "  the identity has access to 0 team(s)",
     "POST create controlled noteam user with a verified address -> HTTP 422, retrying without the verified flag",
     "POST create controlled noteam user -> HTTP 200",
@@ -529,81 +367,51 @@
     "POST a session token for controlled-noteam -> HTTP 200",
     "  Token minted successfully for controlled-noteam",
     "  Ensuring user <clerk-user> exists in Nightlamp database...",
-    "  GET /api/teams for sync -> HTTP 200",
+    "  GET /api/teams for sync -> HTTP 500",
     "  the identity has access to 0 team(s)",
     "Fresh controlled owner identified: <clerk-user>",
     "Fresh controlled member identified: <clerk-user>",
     "Fresh controlled identity without a team identified: <clerk-user>",
-    "Created test team: <id> (controlled-test-mxe6174k-fhdg8p)",
-    "The server bound the team owner to the authenticated token: yes",
-    "Added the member identity as member to the test team",
-    "  the identity has access to 1 team(s)",
-    "    a team the identity can reach: <id> (controlled-test-mxe6174k-fhdg8p)",
-    "  the identity has access to 1 team(s)",
-    "    a team the identity can reach: <id> (controlled-test-mxe6174k-fhdg8p)",
-    "--- NOC-280: Self-promotion attempt ---",
-    "Self-promotion to owner: 403 PASS",
-    "Self-promotion to admin: 403 PASS",
-    "--- NOC-280: Member add/remove members ---",
-    "Member add member: 403 PASS",
-    "Member remove self: 403 PASS",
-    "--- NOC-280: Member rewrite/delete team ---",
-    "Member rewrite team: 403 PASS",
-    "Member delete team: 403 PASS",
-    "--- NOC-280: Member create privileged invitation ---",
-    "Member create admin invitation: 403 PASS",
-    "--- NOC-280: Admin endpoint ---",
-    "Member admin endpoint: 403 PASS",
-    "--- NOC-280: Unknown team ---",
-    "Unknown team: 404 PASS",
-    "--- NOC-280: Non-member role target ---",
-    "Non-member target: 403 PASS",
-    "--- NOC-280: Owner target that does not exist ---",
-    "Owner target that does not exist: 404 PASS",
-    "Member role persists as: member PASS",
-    "--- NOC-274: Owner/admin approval reaches truthful terminal result ---",
-    "Approve unknown run: 400 PASS",
-    "Reject unknown run: 400 PASS",
-    "Retry unknown run: 400 PASS",
-    "Unknown action rejected: 400 PASS",
-    "PASS a signed-in team-member can list the events expected 200 got 200",
-    "PASS a signed-in team-member can list the remediation runs expected 200 got 200",
-    "PASS acknowledging an event that does not exist answers 404 for team-member expected 404 got 404",
-    "PANEL apps (team-member) GET /api/check-results -> HTTP 200, rows 0, PASS",
-    "PANEL incidents (team-member) GET /api/events -> HTTP 200, rows 0, PASS",
-    "PANEL activity (team-member) GET /api/playbook -> HTTP 200, rows 0, PASS",
-    "PASS a signed-in team-member can list the events expected 200 got 200",
-    "PASS a signed-in team-member can list the remediation runs expected 200 got 200",
-    "PASS acknowledging an event that does not exist answers 404 for team-member expected 404 got 404",
-    "PANEL apps (team-member) GET /api/check-results -> HTTP 200, rows 0, PASS",
-    "PANEL incidents (team-member) GET /api/events -> HTTP 200, rows 0, PASS",
-    "PANEL activity (team-member) GET /api/playbook -> HTTP 200, rows 0, PASS",
+    "Failed to create test team: HTTP 500",
+    "Team creation failed with HTTP 500; the privilege matrix cannot run.",
+    "FAIL a signed-in no-team can list the events expected 403 got 200 CONTRACT MISMATCH: build returned 200 but decided contract requires 403",
+    "FAIL a signed-in no-team can list the remediation runs expected 403 got 200 CONTRACT MISMATCH: build returned 200 but decided contract requires 403",
+    "PASS acknowledging an event that does not exist answers 404 for no-team expected 404 got 404",
+    "PANEL apps (no-team) GET /api/check-results -> HTTP 200, rows 0, CONTRACT MISMATCH (the no-team identity was not refused)",
+    "PANEL incidents (no-team) GET /api/events -> HTTP 200, rows 0, CONTRACT MISMATCH (the no-team identity was not refused)",
+    "PANEL activity (no-team) GET /api/playbook -> HTTP 200, rows 0, CONTRACT MISMATCH (the no-team identity was not refused)",
     "PASS a signed-in no-team can list the events expected 403 got 403 FORBIDDEN",
     "PASS a signed-in no-team can list the remediation runs expected 403 got 403 FORBIDDEN",
-    "PASS acknowledging an event that does not exist answers 404 for no-team expected 404 got 404",
+    "FAIL acknowledging an event that does not exist answers 404 for no-team expected 404 got 403 FORBIDDEN",
     "PANEL apps (no-team) GET /api/check-results -> HTTP 403 FORBIDDEN, no row count (not a 2xx answer), PASS",
     "PANEL incidents (no-team) GET /api/events -> HTTP 403 FORBIDDEN, no row count (not a 2xx answer), PASS",
     "PANEL activity (no-team) GET /api/playbook -> HTTP 403 FORBIDDEN, no row count (not a 2xx answer), PASS",
-    "--- Cleanup: Removing the controlled test team ---",
-    "POST revoke session for <clerk-user> -> HTTP 200",
-    "POST a session for owner-cleanup -> HTTP 200",
-    "POST a session token for owner-cleanup -> HTTP 200",
-    "  Token minted successfully for owner-cleanup",
-    "--- Cleanup: Removing test team ---",
-    "DELETE team <id> -> HTTP 200",
-    "Test team removed successfully",
+    "PASS a signed-in no-team can list the events expected 403 got 403 FORBIDDEN",
+    "PASS a signed-in no-team can list the remediation runs expected 403 got 403 FORBIDDEN",
+    "FAIL acknowledging an event that does not exist answers 404 for no-team expected 404 got 403 FORBIDDEN",
+    "PANEL apps (no-team) GET /api/check-results -> HTTP 403 FORBIDDEN, no row count (not a 2xx answer), PASS",
+    "PANEL incidents (no-team) GET /api/events -> HTTP 403 FORBIDDEN, no row count (not a 2xx answer), PASS",
+    "PANEL activity (no-team) GET /api/playbook -> HTTP 403 FORBIDDEN, no row count (not a 2xx answer), PASS",
     "POST revoke session for <clerk-user> -> HTTP 200",
     "DELETE controlled principal user -> HTTP 200",
     "POST revoke session for <clerk-user> -> HTTP 200",
     "DELETE controlled principal user -> HTTP 200",
     "POST revoke session for <clerk-user> -> HTTP 200",
     "DELETE controlled principal user -> HTTP 200",
-    "Final health check: HTTP 200 (uptimeSeconds: 46081s, bootId: 1796656015998-s51yoxrb)",
+    "Final health check: HTTP 200 (uptimeSeconds: 20635s, bootId: 1796747700433-52up00kc)",
+    "--- Cleanup: Revoking all sessions ---",
+    "Run validity: no restart detected",
+    "probes as expected: 5/11",
+    "dashboard panel probes as expected: 6/9",
+    "CONTRACT MISMATCHES: 2 probes returned 200 when decided contract (NOC-294) requires 403",
+    "CONTRACT MISMATCHES: 3 dashboard panel dependencies answered 200 for a no-team identity",
+    "the verification script failed: Verification failed: 6 probes failed, 5 contract mismatches, 0 unexpected dashboard panel answers",
     "--- Cleanup: Revoking all sessions ---",
     "Run validity: no restart detected"
   ],
   "valuesIncluded": false,
   "bodiesIncluded": false,
-  "probesPassed": 27,
-  "probesTotal": 27
+  "error": "the verification script failed: Verification failed: 6 probes failed, 5 contract mismatches, 0 unexpected dashboard panel answers",
+  "probesPassed": 5,
+  "probesTotal": 11
 }
