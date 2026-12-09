@@ -71,9 +71,10 @@ export class TursoAdapter {
   }
 
   async exec(sql: string, params?: any[]): Promise<any> {
-    const client = this._requireClient();
-    const result = await client.execute(typeof sql === 'string' ? { sql, args: params ?? [] } : sql);
-    return this._toSqlJsStyle(result);
+      const client = this._requireClient();
+      const result = await client.execute(typeof sql === 'string' ? { sql, args: params ?? [] } : sql);
+      // sql.js db.exec returns an array of result sets; wrap to match
+      return [this._toSqlJsStyle(result)];
   }
 
   async run(sql: string, params?: any[]): Promise<void> {

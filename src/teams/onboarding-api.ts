@@ -23,7 +23,7 @@ export class OnboardingApi {
     const userId = auth ? auth.userId : null;
 
     if (path === '/api/onboarding/start' || path === '/api/onboarding/start/') {
-      if (req.method === 'POST') { this.handleStart(req, res, auth, teamId, userId); return true; }
+      if (req.method === 'POST') { await this.handleStart(req, res, auth, teamId, userId); return true; }
       res.writeHead(405);
       res.end(JSON.stringify({ error: 'Method not allowed' }));
       return true;
@@ -41,14 +41,14 @@ export class OnboardingApi {
       }
 
       if (subPath === '/status') {
-        if (req.method === 'GET') { this.handleStatus(sessionId, res, teamId, userId); return true; }
+        if (req.method === 'GET') { await this.handleStatus(sessionId, res, teamId, userId); return true; }
         res.writeHead(405);
         res.end(JSON.stringify({ error: 'Method not allowed' }));
         return true;
       }
 
       if (subPath === '/step') {
-        if (req.method === 'POST') { this.handleStep(req, sessionId, res, teamId, userId); return true; }
+        if (req.method === 'POST') { await this.handleStep(req, sessionId, res, teamId, userId); return true; }
         res.writeHead(405);
         res.end(JSON.stringify({ error: 'Method not allowed' }));
         return true;
@@ -69,10 +69,10 @@ export class OnboardingApi {
     return false;
   }
 
-  private handleStart(req: IncomingMessage, res: ServerResponse, auth: AuthContext | null, teamId: string | null, userId: string | null): void {
+  private async handleStart(req: IncomingMessage, res: ServerResponse, auth: AuthContext | null, teamId: string | null, userId: string | null): Promise<void> {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
         const { userId: requestedUserId } = JSON.parse(body);
         if (!requestedUserId) {
@@ -89,7 +89,7 @@ export class OnboardingApi {
         }
 
         const scope = tenantFilter('team_id', teamId);
-        const existing = this.db.exec(
+        const existing = await this.db.exec(
           `SELECT id, current_step FROM onboarding_sessions WHERE user_id = ? AND ${scope.clause} AND completed_at IS NULL ORDER BY created_at DESC LIMIT 1`,
           [userId, ...scope.params]
         );
@@ -105,7 +105,7 @@ export class OnboardingApi {
         }
 
         const id = uuidv4();
-        this.db.run(
+        await this.db.run(
           `INSERT INTO onboarding_sessions (id, user_id, current_step, step_data, team_id) VALUES (?, ?, 'app-detection', '{}', ?)`,
           [id, userId, teamId]
         );
@@ -124,9 +124,9 @@ export class OnboardingApi {
     });
   }
 
-  private handleStatus(sessionId: string, res: ServerResponse, teamId: string | null, userId: string | null): void {
+  private async handleStatus(sessionId: string, res: ServerResponse, teamId: string | null, userId: string | null): Promise<void> {
     const scope = tenantFilter('team_id', teamId);
-    const result = this.db.exec(
+    const result = await this.db.exec(
       `SELECT id, user_id, current_step, step_data, completed_at, created_team_id, created_at, updated_at FROM onboarding_sessions WHERE id = ? AND user_id = ? AND ${scope.clause}`,
       [sessionId, userId, ...scope.params]
     );
@@ -155,13 +155,13 @@ export class OnboardingApi {
     }));
   }
 
-  private handleStep(req: IncomingMessage, sessionId: string, res: ServerResponse, teamId: string | null, userId: string | null): void {
+  private async handleStep(req: IncomingMessage, sessionId: string, res: ServerResponse, teamId: string | null, userId: string | null): Promise<void> {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
         const scope = tenantFilter('team_id', teamId);
-        const sessionResult = this.db.exec(
+        const sessionResult = await this.db.exec(
           `SELECT id, current_step, completed_at FROM onboarding_sessions WHERE id = ? AND user_id = ? AND ${scope.clause}`,
           [sessionId, userId, ...scope.params]
         );
@@ -208,7 +208,7 @@ export class OnboardingApi {
           return;
         }
 
-        const existingData = this.db.exec(
+        const existingData = await this.db.exec(
           `SELECT step_data FROM onboarding_sessions WHERE id = ? AND ${scope.clause}`,
           [sessionId, ...scope.params]
         );
@@ -218,7 +218,7 @@ export class OnboardingApi {
 
         currentData[step] = data || {};
 
-        this.db.run(
+        await this.db.run(
           `UPDATE onboarding_sessions SET current_step = ?, step_data = ?, updated_at = datetime('now') WHERE id = ? AND ${scope.clause}`,
           [step, JSON.stringify(currentData), sessionId, ...scope.params]
         );
@@ -240,58 +240,32 @@ export class OnboardingApi {
   private async handleComplete(sessionId: string, res: ServerResponse, teamId: string | null, userId: string | null): Promise<void> {
     try {
       const scope = tenantFilter('team_id', teamId);
-
-      // Atomic transaction: check + set completed_at in one unit so concurrent
-      // completions cannot both succeed. sql.js runs in-process so BEGIN/COMMIT
-      // serializes; libSQL uses client.batch() with automatic rollback on error.
       const client = (this.db as any).getClient?.();
+      const newTeamId = uuidv4();
+      const workspaceId = uuidv4();
+
       if (client) {
-        // libSQL path: single batch, all-or-nothing
-        const sessionResult = this.db.exec(
-          `SELECT id, current_step, completed_at FROM onboarding_sessions WHERE id = ? AND user_id = ? AND ${scope.clause}`,
-          [sessionId, userId, ...scope.params]
-        );
-        if (sessionResult.length === 0 || sessionResult[0].values.length === 0) {
-          res.writeHead(404);
-          res.end(JSON.stringify({ error: 'Session not found' }));
-          return;
-        }
-        const row = sessionResult[0].values[0];
-        const completedAt = row[2] as string | null;
-        if (completedAt !== null) {
+        // libSQL path: conditional UPDATE first (atomic guard), then inserts
+        // Only the request that flips completed_at from NULL proceeds.
+        const updateResult = await client.execute({
+          sql: `UPDATE onboarding_sessions SET completed_at = datetime('now'), created_team_id = ?, team_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ? AND completed_at IS NULL AND ${scope.clause}`,
+          args: [newTeamId, newTeamId, sessionId, userId, ...scope.params]
+        });
+        const rowsAffected = updateResult.rowsAffected ?? 0;
+        if (rowsAffected === 0) {
+          // Another request completed first
           res.writeHead(400);
           res.end(JSON.stringify({ error: 'Session already completed' }));
           return;
         }
-        const currentStep = row[1] as OnboardingStep;
-        if (currentStep !== 'team-invite') {
-          res.writeHead(400);
-          res.end(JSON.stringify({
-            error: `Cannot complete session at step '${currentStep}'. Must be at 'team-invite' step first.`,
-            currentStep,
-          }));
-          return;
-        }
 
-        const newTeamId = uuidv4();
-        const workspaceId = uuidv4();
-
+        // We won the race — create team, workspace, membership
         const statements = [
           { sql: `INSERT INTO teams (id, name, slug, owner_id, plan) VALUES (?, ?, ?, ?, 'free')`, args: [newTeamId, `Team-${sessionId.slice(0, 8)}`, `team-${sessionId.slice(0, 8)}`, userId] },
           { sql: 'INSERT INTO team_workspaces (id, team_id) VALUES (?, ?)', args: [workspaceId, newTeamId] },
           { sql: `INSERT OR IGNORE INTO memberships (id, team_id, user_id, role, invited_at) VALUES (?, ?, ?, 'owner', datetime('now'))`, args: [uuidv4(), newTeamId, userId] },
-          { sql: `UPDATE onboarding_sessions SET completed_at = datetime('now'), created_team_id = ?, team_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ? AND completed_at IS NULL AND ${scope.clause}`, args: [newTeamId, newTeamId, sessionId, userId, ...scope.params] },
         ];
-        const results = client.batch(statements, 'write');
-        const updateResult = results[3];
-        // libSQL batch returns results per statement; check the UPDATE affected a row
-        const rowsAffected = updateResult?.changes ?? 0;
-        if (rowsAffected === 0) {
-          // Another request completed first — rollback is automatic for batch
-          res.writeHead(400);
-          res.end(JSON.stringify({ error: 'Session already completed' }));
-          return;
-        }
+        await client.batch(statements, 'write');
 
         res.end(JSON.stringify({
           success: true,
