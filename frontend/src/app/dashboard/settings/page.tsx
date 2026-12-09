@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { trpc } from '@/lib/trpc'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/empty-state'
 import { AlertTriangle, Pencil, Trash2, Plus, KeyRound, Slack, RefreshCw, HardDrive, Globe, GitBranch, type LucideIcon } from 'lucide-react'
@@ -13,7 +13,6 @@ import { OfflineBanner } from '@/components/dashboard/OfflineBanner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { relativeTimestamp, formatUtcTimestamp } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { AddAppWizard } from '@/components/dashboard/add-app-wizard'
 
 type TabKey = 'apps' | 'checks' | 'notifications' | 'team' | 'billing' | 'integrations'
 
@@ -137,7 +136,13 @@ export default function SettingsPage() {
           {rows.length === 0 ? (
             <EmptyState
               icon={Plus}
-              title="No checks match these filters."
+              title="No checks configured yet"
+              description="Connect an app to configure its first real check."
+              action={
+                <Link href="/dashboard/apps/new" className={`${buttonVariants({ variant: 'default' })} min-h-11`}>
+                  <Plus className="size-4 mr-1" aria-hidden /> Connect app
+                </Link>
+              }
             />
           ) : (
             <Card>
@@ -158,7 +163,7 @@ export default function SettingsPage() {
                     {rows.map((m) => (
                       <TableRow key={m.id}>
                         <TableCell className="font-medium max-w-0">
-                          <span className="block truncate" title={m.id}>{`Check ${m.id.slice(0, 8)}`}</span>
+                          <span className="block truncate" title={m.name}>{m.name}</span>
                         </TableCell>
                         <TableCell>
                           <Badge variant={statusVariant[m.lastStatus] ?? 'secondary'}>{m.lastStatus || 'unknown'}</Badge>
@@ -230,31 +235,29 @@ interface MonitorRow {
   source: string
   enabled: boolean
   lastStatus: string
-  lastRun: string
+  lastRun: string | null
 }
 
 function AppsTab({ rows }: { rows: MonitorRow[] }) {
-  const [showWizard, setShowWizard] = useState(false)
-
   return (
     <div id="settings-panel-apps" role="tabpanel">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-muted-foreground" aria-live="polite">
-          {rows.length} check source{rows.length === 1 ? '' : 's'} monitored
+          {rows.length} app{rows.length === 1 ? '' : 's'} connected
         </p>
-        <Button variant="outline" size="sm" onClick={() => setShowWizard(true)}>
-          <Plus className="size-3 mr-1" /> Add App
-        </Button>
+        <Link href="/dashboard/apps/new" className={`${buttonVariants({ variant: 'outline' })} min-h-11`}>
+          <Plus className="size-4 mr-1" aria-hidden /> Connect app
+        </Link>
       </div>
       {rows.length === 0 ? (
         <EmptyState
           icon={HardDrive}
-          title="No apps monitored yet."
-          description="Add your first app to start watching for issues."
+          title="No apps connected yet"
+          description="Connect your first app to save its monitoring configuration and run a real check."
           action={
-            <Button variant="default" size="sm" onClick={() => setShowWizard(true)}>
-              <Plus className="size-4 mr-1" /> Add App
-            </Button>
+            <Link href="/dashboard/apps/new" className={`${buttonVariants({ variant: 'default' })} min-h-11`}>
+              <Plus className="size-4 mr-1" aria-hidden /> Connect your first app
+            </Link>
           }
         />
       ) : (
@@ -263,32 +266,29 @@ function AppsTab({ rows }: { rows: MonitorRow[] }) {
             <Card key={m.id}>
               <CardContent className="flex items-center gap-4 py-4">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="font-medium truncate" title={m.name}>{m.name}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="break-words font-medium" title={m.name}>{m.name}</p>
                     <Badge variant="outline" className="shrink-0 text-[10px]">{m.source}</Badge>
                     <Badge variant={m.enabled ? 'success' : 'warning'} className="shrink-0">
                       {m.enabled ? 'Active' : 'Disabled'}
                     </Badge>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground" title={formatUtcTimestamp(m.lastRun)}>
-                    Last: {relativeTimestamp(m.lastRun)}
+                    Last check: {m.lastRun ? relativeTimestamp(m.lastRun) : 'not run'}
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-1">
-                  <Button variant="ghost" size="icon" className="size-8" disabled title="Editing arrives with app connections" aria-label={`Edit ${m.name}`}>
-                    <Pencil className="size-3.5" />
+                  <Button variant="ghost" size="icon" className="size-11" disabled title="Editing is not available yet" aria-label={`Edit ${m.name}`}>
+                    <Pencil className="size-3.5" aria-hidden />
                   </Button>
-                  <Button variant="ghost" size="icon" className="size-8" disabled title="Deletion arrives with app connections" aria-label={`Delete ${m.name}`}>
-                    <Trash2 className="size-3.5" />
+                  <Button variant="ghost" size="icon" className="size-11" disabled title="Deletion is not available yet" aria-label={`Delete ${m.name}`}>
+                    <Trash2 className="size-3.5" aria-hidden />
                   </Button>
                 </div>
               </CardContent>
             </Card>
           ))}
         </div>
-      )}
-      {showWizard && (
-        <AddAppWizard onClose={() => setShowWizard(false)} onSuccess={() => setShowWizard(false)} />
       )}
     </div>
   )

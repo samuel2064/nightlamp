@@ -1,775 +1,573 @@
 'use client'
 
-import React, { useState } from 'react'
-import { X, Check, Loader2, AlertCircle, Wifi, Server, Globe, Database, Github, Zap } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { AlertCircle, Check, CheckCircle2, ChevronLeft, ChevronRight, Loader2, Plus, RefreshCw, ShieldCheck, Wifi } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
-import { Switch } from '@/components/ui/switch'
-import { Separator } from '@/components/ui/separator'
-import { toast } from 'sonner'
-import { cn } from '@/lib/utils'
 import { trpc } from '@/lib/trpc'
+import { formatUtcTimestamp } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import {
+  buildCreateAppInput,
+  CONNECT_APP_STEPS,
+  createInitialConnectAppData,
+  PLATFORM_OPTIONS,
+  safeScanError,
+  scanOutcome,
+  validateConnectAppStep,
+  type CheckType,
+  type ConnectAppData,
+  type ConnectAppErrors,
+  type ConnectAppStep,
+  type ScanResult,
+} from '@/lib/connect-app'
 
-// TODO: Backend API for creating monitors is not yet implemented.
-// When available, add a `create` mutation to monitorsRouter and backend service.
-// Expected backend endpoint: POST /api/monitors with body { name, url, platform, checkType, checkUrl, interval, alertChannels }
-
-type WizardStep = 'details' | 'platform' | 'check' | 'alerts' | 'test' | 'complete'
-
-interface Platform {
-  id: string
-  name: string
-  icon: React.ReactNode
-  description: string
+const STEP_LABELS: Record<ConnectAppStep, string> = {
+  details: 'Application',
+  integration: 'Integration',
+  check: 'Check',
+  alerts: 'Alerts',
+  review: 'Review',
 }
 
-interface CheckType {
-  id: string
-  name: string
-  description: string
-}
-
-interface AlertChannel {
-  id: string
-  name: string
-  description: string
-}
-
-const PLATFORMS: Platform[] = [
-  { id: 'vercel', name: 'Vercel', icon: <Zap className="size-5" />, description: 'Next.js, static sites, serverless functions' },
-  { id: 'railway', name: 'Railway', icon: <Server className="size-5" />, description: 'Container deployments, databases, background workers' },
-  { id: 'heroku', name: 'Heroku', icon: <Wifi className="size-5" />, description: 'Classic PaaS, dynos, add-ons' },
-  { id: 'aws', name: 'AWS', icon: <Globe className="size-5" />, description: 'EC2, ECS, Lambda, Elastic Beanstalk' },
-  { id: 'gcp', name: 'Google Cloud', icon: <Database className="size-5" />, description: 'Cloud Run, App Engine, Cloud Functions' },
-  { id: 'azure', name: 'Azure', icon: <Github className="size-5" />, description: 'App Service, Functions, Container Instances' },
-  { id: 'custom', name: 'Custom / Other', icon: <Server className="size-5" />, description: 'Any HTTP/TCP endpoint you can reach' },
+const CHECK_TYPES: { id: CheckType; name: string; description: string }[] = [
+  { id: 'http', name: 'HTTP health check', description: 'Request an HTTP or HTTPS endpoint and report the measured result.' },
+  { id: 'tcp', name: 'TCP port check', description: 'Check whether a host and port accept a connection.' },
+  { id: 'keyword', name: 'Keyword check', description: 'Request an HTTP endpoint and check its response for a required keyword.' },
 ]
 
-const CHECK_TYPES: CheckType[] = [
-  { id: 'http', name: 'HTTP Health Check', description: 'GET/POST request to a health endpoint, validate status code and response' },
-  { id: 'tcp', name: 'TCP Port Check', description: 'Verify a TCP port is open and accepting connections' },
-  { id: 'keyword', name: 'Keyword Check', description: 'HTTP request + search response body for a keyword (e.g., "healthy")' },
-]
-
-const ALERT_CHANNELS: AlertChannel[] = [
-  { id: 'email', name: 'Email', description: 'Send alerts to email addresses' },
-  { id: 'slack', name: 'Slack', description: 'Post alerts to a Slack channel via webhook' },
-  { id: 'webhook', name: 'Webhook', description: 'Send JSON payload to a custom webhook URL' },
-  { id: 'pagerduty', name: 'PagerDuty', description: 'Create incidents in PagerDuty' },
-]
-
-interface WizardData {
-  appName: string
-  appUrl: string
-  platform: string
-  checkType: string
-  checkUrl: string
-  checkInterval: number
-  alertChannels: string[]
-  alertEmail: string
+interface ConnectedApp {
+  id: string
+  name: string
+  url: string
 }
 
-const INITIAL_DATA: WizardData = {
-  appName: '',
-  appUrl: '',
-  platform: '',
-  checkType: 'http',
-  checkUrl: '',
-  checkInterval: 60,
-  alertChannels: [],
-  alertEmail: '',
+type FlowStep = ConnectAppStep | 'results'
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback
 }
 
-export function AddAppWizard({ onClose, onSuccess }: { onClose: () => void; onSuccess?: () => void }) {
-  const [step, setStep] = useState<WizardStep>('details')
-  const [data, setData] = useState<WizardData>(INITIAL_DATA)
-  const [errors, setErrors] = useState<Partial<Record<keyof WizardData, string>>>({})
-  const [isSubmitting, setIsSubmitting] = useState(false)
-  const [testResult, setTestResult] = useState<'idle' | 'running' | 'success' | 'error'>('idle')
+export function AddAppWizard() {
+  const utils = trpc.useUtils()
+  const [step, setStep] = useState<FlowStep>('details')
+  const [data, setData] = useState<ConnectAppData>(createInitialConnectAppData)
+  const [errors, setErrors] = useState<ConnectAppErrors>({})
+  const [requestError, setRequestError] = useState<string | null>(null)
+  const [scanRequestError, setScanRequestError] = useState<string | null>(null)
+  const [createdApp, setCreatedApp] = useState<ConnectedApp | null>(null)
+  const [scanResult, setScanResult] = useState<ScanResult | null>(null)
+  const [checkTargetEdited, setCheckTargetEdited] = useState(false)
+  const headingRef = useRef<HTMLHeadingElement>(null)
 
-  // TODO: Replace with real tRPC mutation when backend supports monitor creation
-  // const createMonitor = trpc.monitors.create.useMutation({
-  //   onSuccess: () => {
-  //     showToast('App added successfully', `${data.appName} is now being monitored`)
-  //     onSuccess?.()
-  //     resetWizard()
-  //   },
-  //   onError: (err) => {
-  //     showToast('Failed to add app', err.message, 'destructive')
-  //   },
-  // })
+  const channelsQuery = trpc.monitors.alertChannels.useQuery(undefined, {
+    enabled: step === 'alerts' && !createdApp,
+  })
+  const createChannel = trpc.monitors.createInAppChannel.useMutation({
+    onSuccess: (channel) => {
+      setData((current) => ({ ...current, alertChannelId: channel.id }))
+      setErrors((current) => ({ ...current, alertChannelId: undefined }))
+      setRequestError(null)
+      void utils.monitors.alertChannels.invalidate()
+    },
+    onError: (error) => setRequestError(errorMessage(error, 'The alert channel could not be created.')),
+  })
+  const createApp = trpc.monitors.create.useMutation()
+  const testCheck = trpc.monitors.testCheck.useMutation()
+  const isBusy = createApp.isPending || testCheck.isPending || createChannel.isPending
 
-  const showToast = (title: string, description: string, variant?: 'default' | 'destructive') => {
-    if (variant === 'destructive') {
-      toast.error(title, { description })
-    } else {
-      toast.success(title, { description })
-    }
+  useEffect(() => {
+    headingRef.current?.focus()
+  }, [step])
+
+  function updateField<K extends keyof ConnectAppData>(field: K, value: ConnectAppData[K]) {
+    setData((current) => ({ ...current, [field]: value }))
+    setErrors((current) => ({ ...current, [field]: undefined }))
+    setRequestError(null)
   }
 
-  const validateStep = (currentStep: WizardStep): boolean => {
-    const newErrors: Partial<Record<keyof WizardData, string>> = {}
-
-    switch (currentStep) {
-      case 'details':
-        if (!data.appName.trim()) newErrors.appName = 'Application name is required'
-        if (!data.appUrl.trim()) newErrors.appUrl = 'Application URL is required'
-        else if (!/^https?:\/\//.test(data.appUrl)) newErrors.appUrl = 'URL must start with http:// or https://'
-        break
-      case 'platform':
-        if (!data.platform) newErrors.platform = 'Please select a platform'
-        break
-      case 'check':
-        if (!data.checkUrl.trim()) newErrors.checkUrl = 'Check URL is required'
-        else if (!/^https?:\/\//.test(data.checkUrl)) newErrors.checkUrl = 'URL must start with http:// or https://'
-        if (data.checkInterval < 10) newErrors.checkInterval = 'Interval must be at least 10 seconds'
-        break
-      case 'alerts':
-        if (data.alertChannels.length === 0) newErrors.alertChannels = 'Select at least one alert channel'
-        if (data.alertChannels.includes('email') && !data.alertEmail.trim()) {
-          newErrors.alertEmail = 'Email address is required for email alerts'
-        } else if (data.alertChannels.includes('email') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.alertEmail)) {
-          newErrors.alertEmail = 'Invalid email address'
-        }
-        break
-    }
-
-    setErrors(newErrors)
-    return Object.keys(newErrors).length === 0
+  function updateAppUrl(value: string) {
+    setData((current) => ({
+      ...current,
+      appUrl: value,
+      checkTarget: !checkTargetEdited && current.checkType !== 'tcp' ? value : current.checkTarget,
+    }))
+    setErrors((current) => ({ ...current, appUrl: undefined, checkTarget: undefined }))
   }
 
-  const nextStep = () => {
-    if (validateStep(step)) {
-      const steps: WizardStep[] = ['details', 'platform', 'check', 'alerts', 'test']
-      const currentIndex = steps.indexOf(step)
-      if (currentIndex < steps.length - 1) {
-        setStep(steps[currentIndex + 1])
-      }
+  function goNext() {
+    if (step === 'results') return
+    const nextErrors = validateConnectAppStep(step, data)
+    setErrors(nextErrors)
+    setRequestError(null)
+    if (Object.keys(nextErrors).length > 0) return
+    if (step === 'alerts' && channelsQuery.isError) {
+      setRequestError('Alert channels could not be loaded. Retry before continuing; no application has been created.')
+      return
     }
+    const index = CONNECT_APP_STEPS.indexOf(step)
+    if (index < CONNECT_APP_STEPS.length - 1) setStep(CONNECT_APP_STEPS[index + 1])
   }
 
-  const prevStep = () => {
-    const steps: WizardStep[] = ['details', 'platform', 'check', 'alerts', 'test']
-    const currentIndex = steps.indexOf(step)
-    if (currentIndex > 0) {
-      setStep(steps[currentIndex - 1])
-    }
+  function goBack() {
+    if (step === 'results' || isBusy || createdApp) return
+    const index = CONNECT_APP_STEPS.indexOf(step)
+    if (index > 0) setStep(CONNECT_APP_STEPS[index - 1])
   }
 
-  const handleTestCheck = async () => {
-    setTestResult('running')
-    setErrors({})
-
-    // TODO: Replace with real backend test check endpoint when available
-    // Expected: POST /api/checks/test with body { url: data.checkUrl, type: data.checkType }
-    // const result = await trpc.monitors.testCheck.mutate({ url: data.checkUrl, type: data.checkType })
-
-    // Mock implementation for development - attempt real fetch to check URL
+  async function runScan(appId: string) {
+    setScanRequestError(null)
     try {
-      const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), 10000)
-      
-      const response = await fetch(data.checkUrl, {
-        method: 'GET',
-        signal: controller.signal,
-        mode: 'cors', // Will fail for non-CORS endpoints, which is expected
-      })
-      
-      clearTimeout(timeoutId)
-      
-      const success = response.ok
-      setTestResult(success ? 'success' : 'error')
-
-      if (success) {
-        showToast('Test check passed', `Your monitoring check returned ${response.status} ${response.statusText}`)
-      } else {
-        showToast('Test check failed', `Endpoint returned ${response.status} ${response.statusText}`, 'destructive')
-        setErrors({ checkUrl: `Endpoint returned ${response.status}. Check the URL and network access.` })
-      }
-    } catch (err) {
-      // Network error or CORS error - fall back to mock
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-      const success = Math.random() > 0.3
-      setTestResult(success ? 'success' : 'error')
-
-      if (success) {
-        showToast('Test check passed (simulated)', 'Your monitoring check is working correctly (demo mode)')
-      } else {
-        showToast('Test check failed', 'Could not reach the endpoint. Please verify the URL and try again.', 'destructive')
-        setErrors({ checkUrl: 'Failed to connect. Check the URL and network access.' })
-      }
+      const result = await testCheck.mutateAsync({ appId })
+      setScanResult(result)
+      setStep('results')
+      void utils.monitors.list.invalidate()
+    } catch (error) {
+      // Creation has already been accepted. A missing scan receipt must not be
+      // presented as either a scan result or a failed app creation.
+      setScanResult(null)
+      setScanRequestError(errorMessage(error, 'The scan did not return a result. The application remains saved.'))
+      setStep('results')
     }
   }
 
-  const handleSubmit = async () => {
-    if (!validateStep(step)) return
+  async function connectAndScan() {
+    if (createdApp) {
+      await runScan(createdApp.id)
+      return
+    }
 
-    setIsSubmitting(true)
-    setErrors({})
+    for (const candidate of CONNECT_APP_STEPS) {
+      const candidateErrors = validateConnectAppStep(candidate, data)
+      if (Object.keys(candidateErrors).length > 0) {
+        setStep(candidate)
+        setErrors(candidateErrors)
+        setRequestError('Review the highlighted fields before connecting the application.')
+        return
+      }
+    }
 
-    // TODO: Replace with real tRPC mutation when backend supports monitor creation
-    // await createMonitor.mutateAsync({
-    //   name: data.appName,
-    //   url: data.appUrl,
-    //   platform: data.platform,
-    //   checkType: data.checkType,
-    //   checkUrl: data.checkUrl,
-    //   interval: data.checkInterval,
-    //   alertChannels: data.alertChannels,
-    //   alertEmail: data.alertEmail,
-    // })
-
-    // Mock implementation for development
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-
-    setIsSubmitting(false)
-    setStep('complete')
-
-    showToast('App added successfully', `${data.appName} is now being monitored (demo mode)`)
-    onSuccess?.()
+    setRequestError(null)
+    setScanRequestError(null)
+    let app: ConnectedApp
+    try {
+      app = await createApp.mutateAsync(buildCreateAppInput(data))
+      setCreatedApp(app)
+      void utils.monitors.list.invalidate()
+    } catch (error) {
+      setRequestError(errorMessage(error, 'The application could not be saved. No connection was confirmed.'))
+      return
+    }
+    await runScan(app.id)
   }
 
-  const resetWizard = () => {
+  function resetFlow() {
     setStep('details')
-    setData(INITIAL_DATA)
+    setData(createInitialConnectAppData())
     setErrors({})
-    setTestResult('idle')
+    setRequestError(null)
+    setScanRequestError(null)
+    setCreatedApp(null)
+    setScanResult(null)
+    setCheckTargetEdited(false)
   }
 
-  const steps: { key: WizardStep; label: string }[] = [
-    { key: 'details', label: 'App Details' },
-    { key: 'platform', label: 'Platform' },
-    { key: 'check', label: 'Check Config' },
-    { key: 'alerts', label: 'Alerts' },
-    { key: 'test', label: 'Test & Confirm' },
-  ]
-
-  const currentStepIndex = steps.findIndex((s) => s.key === step)
+  const currentIndex = step === 'results' ? CONNECT_APP_STEPS.length : CONNECT_APP_STEPS.indexOf(step)
+  const outcome = scanResult ? scanOutcome(scanResult) : null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 bg-black/50"
-        onClick={() => { resetWizard(); onClose(); }}
-        aria-hidden
-      />
-      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-surface-primary border border-border rounded-xl shadow-elevation-3">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <div>
-            <h2 className="text-lg font-semibold">Add New App</h2>
-            <p className="text-sm text-muted-foreground">
-              Step {currentStepIndex + 1} of {steps.length}: {steps[currentStepIndex].label}
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            onClick={() => { resetWizard(); onClose(); }}
-            aria-label="Close wizard"
-            disabled={isSubmitting}
-          >
-            <X className="size-4" />
-          </Button>
+    <div className="mx-auto w-full max-w-3xl min-w-0 space-y-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold focus:outline-none">
+            Connect an application
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Save a real monitoring configuration, then run a real backend check.
+          </p>
         </div>
+        {!isBusy && (
+          <Link href="/dashboard/settings" className={cn(buttonVariants({ variant: 'ghost' }), 'min-h-11 shrink-0')}>
+            <ChevronLeft className="mr-1 size-4" aria-hidden /> Settings
+          </Link>
+        )}
+      </div>
 
-        {/* Progress Indicator */}
-        <div className="border-b border-border px-6 py-3">
-          <div className="flex items-center justify-between">
-            {steps.map((s, i) => (
-              <React.Fragment key={s.key}>
-                <div className="flex items-center">
-                  <div
-                    className={cn(
-                      'w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium transition-colors',
-                      i < currentStepIndex
-                        ? 'bg-success text-white'
-                        : i === currentStepIndex
-                        ? 'bg-brand text-white ring-2 ring-brand ring-offset-2 ring-offset-surface-primary'
-                        : 'bg-surface-tertiary text-muted-foreground'
-                    )}
-                  >
-                    {i < currentStepIndex ? <Check className="size-4" /> : i + 1}
-                  </div>
-                  {i < steps.length - 1 && (
-                    <div
-                      className={cn(
-                        'hidden md:block w-16 h-0.5 mx-2 transition-colors',
-                        i < currentStepIndex ? 'bg-success' : 'bg-border'
-                      )}
-                    />
-                  )}
-                </div>
-              </React.Fragment>
-            ))}
-          </div>
-          <div className="mt-2 hidden md:block">
-            <div className="h-1 bg-border rounded-full overflow-hidden">
-              <div
-                className="h-full bg-brand transition-all duration-300"
-                style={{ width: `${((currentStepIndex) / (steps.length - 1)) * 100}%` }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Step Content */}
-        <div className="p-6">
-          {step === 'details' && (
-            <DetailsStep data={data} setData={setData} errors={errors} />
-          )}
-          {step === 'platform' && (
-            <PlatformStep data={data} setData={setData} errors={errors} />
-          )}
-          {step === 'check' && (
-            <CheckStep data={data} setData={setData} errors={errors} />
-          )}
-          {step === 'alerts' && (
-            <AlertsStep data={data} setData={setData} errors={errors} />
-          )}
-          {step === 'test' && (
-            <TestStep data={data} testResult={testResult} onTest={handleTestCheck} errors={errors} />
-          )}
-          {step === 'complete' && (
-            <CompleteStep onClose={() => { resetWizard(); onClose(); }} />
-          )}
-        </div>
-
-        {/* Navigation */}
-        <div className="border-t border-border px-6 py-4 flex items-center justify-between">
-          <Button
-            variant="outline"
-            onClick={prevStep}
-            disabled={step === 'details' || isSubmitting}
-            className="hidden sm:block"
-          >
-            Previous
-          </Button>
-          <div className="flex gap-2 sm:ml-auto">
-            {step === 'test' ? (
-              <Button
-                onClick={handleSubmit}
-                disabled={isSubmitting}
-                className="min-w-[120px]"
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="size-4 mr-2 animate-spin" />
-                    Adding...
-                  </>
-                ) : (
-                  'Add App'
+      <nav aria-label="Connection progress" className="min-w-0">
+        <ol className="flex items-center" aria-live="polite">
+          {CONNECT_APP_STEPS.map((item, index) => (
+            <li key={item} className="flex min-w-0 flex-1 items-center last:flex-none" aria-current={step === item ? 'step' : undefined}>
+              <span
+                className={cn(
+                  'flex size-9 shrink-0 items-center justify-center rounded-full border text-xs font-medium',
+                  index < currentIndex ? 'border-success bg-success text-success-foreground' : '',
+                  step === item ? 'border-brand bg-brand text-primary-foreground ring-2 ring-brand/30' : '',
+                  index > currentIndex ? 'border-border bg-surface-secondary text-muted-foreground' : '',
                 )}
-              </Button>
-            ) : step !== 'complete' ? (
-              <Button onClick={nextStep} disabled={isSubmitting}>
-                Next
-              </Button>
-            ) : null}
-          </div>
-        </div>
-      </div>
-
-      {/* Mobile Previous Button */}
-      {step !== 'details' && step !== 'complete' && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 sm:hidden z-40">
-          <Button variant="outline" onClick={prevStep} disabled={isSubmitting}>
-            Previous
-          </Button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function DetailsStep({ data, setData, errors }: { data: WizardData; setData: React.Dispatch<React.SetStateAction<WizardData>>; errors: Partial<Record<keyof WizardData, string>> }) {
-  return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="text-lg font-medium">Application Details</h3>
-        <p className="text-sm text-muted-foreground mt-1">
-          Enter the basic information for your application.
+                aria-label={`${index + 1}. ${STEP_LABELS[item]}${index < currentIndex ? ', completed' : ''}`}
+              >
+                {index < currentIndex ? <Check className="size-4" aria-hidden /> : index + 1}
+              </span>
+              {index < CONNECT_APP_STEPS.length - 1 && <span className={cn('mx-1 h-px min-w-1 flex-1', index < currentIndex ? 'bg-success' : 'bg-border')} aria-hidden />}
+            </li>
+          ))}
+        </ol>
+        <p className="mt-2 text-xs text-muted-foreground">
+          {step === 'results' ? 'Result' : `Step ${currentIndex + 1} of ${CONNECT_APP_STEPS.length}: ${STEP_LABELS[step as ConnectAppStep]}`}
         </p>
-      </div>
+      </nav>
 
-      <div className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="appName">Application Name *</Label>
-          <Input
-            id="appName"
-            value={data.appName}
-            onChange={(e) => setData({ ...data, appName: e.target.value })}
-            placeholder="e.g., My Production App"
-            className={errors.appName ? 'border-destructive focus-visible:ring-destructive' : undefined}
-            aria-invalid={!!errors.appName}
-            aria-describedby={errors.appName ? 'appName-error' : undefined}
-          />
-          {errors.appName && (
-            <p id="appName-error" className="text-sm text-destructive" role="alert">
-              {errors.appName}
-            </p>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="appUrl">Application URL *</Label>
-          <Input
-            id="appUrl"
-            type="url"
-            value={data.appUrl}
-            onChange={(e) => setData({ ...data, appUrl: e.target.value })}
-            placeholder="https://myapp.example.com"
-            className={errors.appUrl ? 'border-destructive focus-visible:ring-destructive' : undefined}
-            aria-invalid={!!errors.appUrl}
-            aria-describedby={errors.appUrl ? 'appUrl-error' : undefined}
-          />
-          {errors.appUrl && (
-            <p id="appUrl-error" className="text-sm text-destructive" role="alert">
-              {errors.appUrl}
-            </p>
-          )}
-        </div>
-      </div>
-
-      <Card className="border-border bg-surface-secondary/50">
-        <CardContent className="pt-6">
-          <p className="text-sm text-muted-foreground">
-            <strong>Tip:</strong> Use the base URL of your application. We&apos;ll use this to construct health check endpoints
-            and for display purposes in the dashboard.
-          </p>
-        </CardContent>
-      </Card>
-    </div>
-  )
-}
-
-function PlatformStep({ data, setData, errors }: { data: WizardData; setData: React.Dispatch<React.SetStateAction<WizardData>>; errors: Partial<Record<keyof WizardData, string>> }) {
-  return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="text-lg font-medium">Select Platform</h3>
-        <p className="text-sm text-muted-foreground mt-1">
-          Choose where your application is hosted. This helps us configure the right monitoring defaults.
-        </p>
-      </div>
-
-      {errors.platform && (
-        <div className="text-sm text-destructive" role="alert">{errors.platform}</div>
-      )}
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        {PLATFORMS.map((platform) => (
-          <Button
-            key={platform.id}
-            variant={data.platform === platform.id ? 'default' : 'outline'}
-            className={cn(
-              'h-24 flex-col items-start gap-3 text-left w-full',
-              data.platform === platform.id && 'border-brand bg-brand/10'
-            )}
-            onClick={() => setData({ ...data, platform: platform.id })}
+      <Card className="min-w-0 overflow-hidden">
+        <CardHeader className="px-4 sm:px-6">
+          <CardTitle className="text-lg">
+            {step === 'details' && 'Application details'}
+            {step === 'integration' && 'Optional integration configuration'}
+            {step === 'check' && 'First check'}
+            {step === 'alerts' && 'Alert destination'}
+            {step === 'review' && 'Review and connect'}
+            {step === 'results' && 'Connection and scan result'}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="min-w-0 px-4 sm:px-6">
+          <form
+            className="min-w-0 space-y-6"
+            autoComplete="off"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (step === 'review') void connectAndScan()
+              else if (step !== 'results') goNext()
+            }}
           >
-            <div className="flex items-center gap-3">
-              <div className="size-10 flex items-center justify-center rounded-lg bg-surface-secondary">
-                {platform.icon}
-              </div>
-              <div>
-                <p className="font-medium">{platform.name}</p>
-                <p className="text-xs text-muted-foreground">{platform.description}</p>
-              </div>
-            </div>
-            {data.platform === platform.id && (
-              <Check className="size-4 text-success" aria-hidden />
-            )}
-          </Button>
-        ))}
-      </div>
-    </div>
-  )
-}
+            {requestError && <p className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{requestError}</p>}
 
-function CheckStep({ data, setData, errors }: { data: WizardData; setData: React.Dispatch<React.SetStateAction<WizardData>>; errors: Partial<Record<keyof WizardData, string>> }) {
-  return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="text-lg font-medium">Configure First Check</h3>
-        <p className="text-sm text-muted-foreground mt-1">
-          Set up the initial monitoring check for your application.
-        </p>
-      </div>
-
-      <div className="space-y-4">
-        <div className="space-y-2">
-          <Label>Check Type *</Label>
-          <RadioGroup
-            value={data.checkType}
-            onValueChange={(value) => setData({ ...data, checkType: value })}
-            className="space-y-3"
-          >
-            {CHECK_TYPES.map((check) => (
-              <div key={check.id} className="flex items-start gap-3 p-3 border rounded-lg hover:border-glow-500/50 transition-colors">
-                <RadioGroupItem value={check.id} className="mt-0.5" />
-                <div>
-                  <p className="font-medium">{check.name}</p>
-                  <p className="text-sm text-muted-foreground">{check.description}</p>
+            {step === 'details' && (
+              <div className="space-y-5">
+                <div className="space-y-2">
+                  <Label htmlFor="connect-app-name">Application name</Label>
+                  <Input
+                    id="connect-app-name"
+                    value={data.appName}
+                    onChange={(event) => updateField('appName', event.target.value)}
+                    maxLength={120}
+                    className="h-11 text-base"
+                    aria-invalid={Boolean(errors.appName)}
+                    aria-describedby={errors.appName ? 'connect-app-name-error' : undefined}
+                    autoFocus
+                  />
+                  {errors.appName && <p id="connect-app-name-error" className="text-sm text-destructive" role="alert">{errors.appName}</p>}
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="connect-app-url">Application URL</Label>
+                  <Input
+                    id="connect-app-url"
+                    type="url"
+                    inputMode="url"
+                    spellCheck={false}
+                    value={data.appUrl}
+                    onChange={(event) => updateAppUrl(event.target.value)}
+                    placeholder="https://app.example.com"
+                    className="h-11 text-base"
+                    aria-invalid={Boolean(errors.appUrl)}
+                    aria-describedby={errors.appUrl ? 'connect-app-url-error' : 'connect-app-url-help'}
+                  />
+                  <p id="connect-app-url-help" className="text-xs text-muted-foreground">Use HTTP or HTTPS without embedded usernames, passwords, or tokens.</p>
+                  {errors.appUrl && <p id="connect-app-url-error" className="text-sm text-destructive" role="alert">{errors.appUrl}</p>}
                 </div>
               </div>
-            ))}
-          </RadioGroup>
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="checkUrl">Check URL *</Label>
-          <Input
-            id="checkUrl"
-            type="url"
-            value={data.checkUrl}
-            onChange={(e) => setData({ ...data, checkUrl: e.target.value })}
-            placeholder={data.checkType === 'tcp' ? 'example.com:443' : 'https://myapp.example.com/health'}
-            className={errors.checkUrl ? 'border-destructive focus-visible:ring-destructive' : undefined}
-            aria-invalid={!!errors.checkUrl}
-            aria-describedby={errors.checkUrl ? 'checkUrl-error' : undefined}
-          />
-          {errors.checkUrl && (
-            <p id="checkUrl-error" className="text-sm text-destructive" role="alert">
-              {errors.checkUrl}
-            </p>
-          )}
-          <p className="text-xs text-muted-foreground">
-            {data.checkType === 'tcp'
-              ? 'Enter host:port (e.g., api.example.com:443)'
-              : 'Enter the full URL to your health endpoint'}
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="checkInterval">Check Interval (seconds) *</Label>
-          <Input
-            id="checkInterval"
-            type="number"
-            min="10"
-            max="3600"
-            value={data.checkInterval}
-            onChange={(e) => setData({ ...data, checkInterval: parseInt(e.target.value) || 10 })}
-            className={errors.checkInterval ? 'border-destructive focus-visible:ring-destructive' : undefined}
-            aria-invalid={!!errors.checkInterval}
-          />
-          {errors.checkInterval && (
-            <p className="text-sm text-destructive" role="alert">{errors.checkInterval}</p>
-          )}
-          <p className="text-xs text-muted-foreground">How often to run this check (minimum 10 seconds)</p>
-        </div>
-      </div>
-
-      <Card className="border-border bg-surface-secondary/50">
-        <CardContent className="pt-6">
-          <p className="text-sm text-muted-foreground">
-            <strong>Recommendation:</strong> Start with an HTTP health check on your <code>/health</code> or <code>/ready</code>
-            endpoint with a 60-second interval. You can add more checks later from the Monitoring page.
-          </p>
-        </CardContent>
-      </Card>
-    </div>
-  )
-}
-
-function AlertsStep({ data, setData, errors }: { data: WizardData; setData: React.Dispatch<React.SetStateAction<WizardData>>; errors: Partial<Record<keyof WizardData, string>> }) {
-  const toggleAlertChannel = (channelId: string) => {
-    setData({
-      ...data,
-      alertChannels: data.alertChannels.includes(channelId)
-        ? data.alertChannels.filter((c) => c !== channelId)
-        : [...data.alertChannels, channelId],
-    })
-  }
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="text-lg font-medium">Configure Alerts</h3>
-        <p className="text-sm text-muted-foreground mt-1">
-          Choose how you want to be notified when issues are detected.
-        </p>
-      </div>
-
-      {errors.alertChannels && (
-        <div className="text-sm text-destructive" role="alert">{errors.alertChannels}</div>
-      )}
-
-      <div className="space-y-3">
-        {ALERT_CHANNELS.map((channel) => (
-          <div
-            key={channel.id}
-            className={cn(
-              'flex items-center justify-between p-3 border rounded-lg transition-colors',
-              data.alertChannels.includes(channel.id)
-                ? 'border-brand bg-brand/10'
-                : 'border-border hover:border-glow-500/50'
             )}
-          >
-            <div className="flex items-center gap-3">
-              <div className="size-9 flex items-center justify-center rounded-lg bg-surface-secondary">
-                <Wifi className="size-4" />
-              </div>
-              <div>
-                <p className="font-medium">{channel.name}</p>
-                <p className="text-sm text-muted-foreground">{channel.description}</p>
-              </div>
-            </div>
-            <Switch
-              checked={data.alertChannels.includes(channel.id)}
-              onCheckedChange={() => toggleAlertChannel(channel.id)}
-              aria-label={channel.name}
-            />
-          </div>
-        ))}
-      </div>
 
-      {data.alertChannels.includes('email') && (
-        <div className="space-y-2">
-          <Separator />
-          <div className="space-y-2">
-            <Label htmlFor="alertEmail">Alert Email Address *</Label>
-            <Input
-              id="alertEmail"
-              type="email"
-              value={data.alertEmail}
-              onChange={(e) => setData({ ...data, alertEmail: e.target.value })}
-              placeholder="alerts@example.com"
-              className={errors.alertEmail ? 'border-destructive focus-visible:ring-destructive' : undefined}
-              aria-invalid={!!errors.alertEmail}
-              aria-describedby={errors.alertEmail ? 'alertEmail-error' : undefined}
-            />
-            {errors.alertEmail && (
-              <p id="alertEmail-error" className="text-sm text-destructive" role="alert">
-                {errors.alertEmail}
-              </p>
+            {step === 'integration' && (
+              <div className="space-y-4">
+                <p className="text-sm text-muted-foreground">
+                  Optional: choose a platform label for this application. This does not connect a provider, request credentials, or claim provider access.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Platform label">
+                  {PLATFORM_OPTIONS.map((platform) => (
+                    <Label
+                      key={platform.id}
+                      htmlFor={`connect-platform-${platform.id}`}
+                      className={cn(
+                        'flex min-h-20 min-w-0 cursor-pointer items-start gap-3 rounded-lg border p-3 motion-safe:transition-colors',
+                        'focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2',
+                        data.platform === platform.id ? 'border-brand bg-brand/10' : 'border-border bg-surface-secondary/50 hover:border-brand/50',
+                      )}
+                    >
+                      <input
+                        id={`connect-platform-${platform.id}`}
+                        type="radio"
+                        name="platform"
+                        value={platform.id}
+                        checked={data.platform === platform.id}
+                        onChange={() => updateField('platform', platform.id)}
+                        className="mt-1 size-5 shrink-0"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-medium">{platform.name}</span>
+                        <span className="mt-1 block break-words text-xs font-normal text-muted-foreground">{platform.description}</span>
+                      </span>
+                      {data.platform === platform.id && <Check className="size-4 shrink-0 text-success" aria-hidden />}
+                    </Label>
+                  ))}
+                </div>
+                {errors.platform && <p className="text-sm text-destructive" role="alert">{errors.platform}</p>}
+              </div>
             )}
-          </div>
-        </div>
-      )}
+
+            {step === 'check' && (
+              <div className="space-y-5">
+                <fieldset className="space-y-3">
+                  <legend className="text-sm font-medium">Check type</legend>
+                  {CHECK_TYPES.map((check) => (
+                    <Label
+                      key={check.id}
+                      htmlFor={`connect-check-type-${check.id}`}
+                      className={cn('flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3', data.checkType === check.id ? 'border-brand bg-brand/10' : 'border-border')}
+                    >
+                      <input
+                        id={`connect-check-type-${check.id}`}
+                        type="radio"
+                        name="check-type"
+                        value={check.id}
+                        checked={data.checkType === check.id}
+                        onChange={() => {
+                          setData((current) => ({ ...current, checkType: check.id, checkTarget: '', keyword: '' }))
+                          setCheckTargetEdited(false)
+                          setErrors((current) => ({ ...current, checkTarget: undefined, keyword: undefined }))
+                        }}
+                        className="mt-0.5 size-5 shrink-0"
+                      />
+                      <span className="min-w-0">
+                        <span className="block font-medium">{check.name}</span>
+                        <span className="mt-1 block text-xs font-normal text-muted-foreground">{check.description}</span>
+                      </span>
+                    </Label>
+                  ))}
+                </fieldset>
+
+                <div className="space-y-2">
+                  <Label htmlFor="connect-check-target">{data.checkType === 'tcp' ? 'Host and port' : 'Check URL'}</Label>
+                  <Input
+                    id="connect-check-target"
+                    type={data.checkType === 'tcp' ? 'text' : 'url'}
+                    inputMode="url"
+                    spellCheck={false}
+                    value={data.checkTarget}
+                    onChange={(event) => {
+                      setCheckTargetEdited(true)
+                      updateField('checkTarget', event.target.value)
+                    }}
+                    placeholder={data.checkType === 'tcp' ? 'api.example.com:443' : 'https://app.example.com/health'}
+                    className="h-11 text-base"
+                    aria-invalid={Boolean(errors.checkTarget)}
+                    aria-describedby={errors.checkTarget ? 'connect-check-target-error' : undefined}
+                  />
+                  {errors.checkTarget && <p id="connect-check-target-error" className="text-sm text-destructive" role="alert">{errors.checkTarget}</p>}
+                </div>
+
+                {data.checkType === 'keyword' && (
+                  <div className="space-y-2">
+                    <Label htmlFor="connect-keyword">Required keyword</Label>
+                    <Input
+                      id="connect-keyword"
+                      value={data.keyword}
+                      onChange={(event) => updateField('keyword', event.target.value)}
+                      maxLength={256}
+                      className="h-11 text-base"
+                      aria-invalid={Boolean(errors.keyword)}
+                      aria-describedby={errors.keyword ? 'connect-keyword-error' : undefined}
+                    />
+                    {errors.keyword && <p id="connect-keyword-error" className="text-sm text-destructive" role="alert">{errors.keyword}</p>}
+                  </div>
+                )}
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="connect-interval">Interval (seconds)</Label>
+                    <Input
+                      id="connect-interval"
+                      type="number"
+                      min={10}
+                      max={86400}
+                      value={data.checkIntervalSec}
+                      onChange={(event) => updateField('checkIntervalSec', event.target.valueAsNumber)}
+                      className="h-11 text-base"
+                      aria-invalid={Boolean(errors.checkIntervalSec)}
+                      aria-describedby={errors.checkIntervalSec ? 'connect-interval-error' : undefined}
+                    />
+                    {errors.checkIntervalSec && <p id="connect-interval-error" className="text-sm text-destructive" role="alert">{errors.checkIntervalSec}</p>}
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="connect-timeout">Timeout (seconds)</Label>
+                    <Input
+                      id="connect-timeout"
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={data.checkTimeoutSec}
+                      onChange={(event) => updateField('checkTimeoutSec', event.target.valueAsNumber)}
+                      className="h-11 text-base"
+                      aria-invalid={Boolean(errors.checkTimeoutSec)}
+                      aria-describedby={errors.checkTimeoutSec ? 'connect-timeout-error' : undefined}
+                    />
+                    {errors.checkTimeoutSec && <p id="connect-timeout-error" className="text-sm text-destructive" role="alert">{errors.checkTimeoutSec}</p>}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {step === 'alerts' && (
+              <div className="space-y-4">
+                <p className="text-sm text-muted-foreground">Select one existing organization alert channel. The application cannot be saved without it.</p>
+                {channelsQuery.isLoading && <p className="text-sm text-muted-foreground" role="status">Loading alert channels…</p>}
+                {channelsQuery.isError && (
+                  <div className="space-y-3 rounded-md border border-destructive/40 bg-destructive/10 p-3" role="alert">
+                    <p className="text-sm text-destructive">Alert channels could not be loaded. This is not an empty channel list.</p>
+                    <Button type="button" variant="outline" className="min-h-11" onClick={() => void channelsQuery.refetch()}>
+                      <RefreshCw className="mr-2 size-4" aria-hidden /> Retry channels
+                    </Button>
+                  </div>
+                )}
+                {channelsQuery.data && (
+                  <fieldset className="space-y-3">
+                    <legend className="text-sm font-medium">Available channels</legend>
+                    {channelsQuery.data.channels.map((channel) => (
+                      <Label key={channel.id} htmlFor={`connect-channel-${channel.id}`} className={cn('flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border p-3', data.alertChannelId === channel.id ? 'border-brand bg-brand/10' : 'border-border')}>
+                        <input
+                          id={`connect-channel-${channel.id}`}
+                          type="radio"
+                          name="alert-channel"
+                          value={channel.id}
+                          checked={data.alertChannelId === channel.id}
+                          onChange={() => updateField('alertChannelId', channel.id)}
+                          disabled={!channel.enabled}
+                          className="size-5 shrink-0"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block break-words font-medium">{channel.name}</span>
+                          <span className="block text-xs font-normal text-muted-foreground">{channel.type}{channel.enabled ? '' : ' · disabled'}</span>
+                        </span>
+                      </Label>
+                    ))}
+                    {channelsQuery.data.channels.length === 0 && <p className="text-sm text-muted-foreground">No alert channels exist yet. Create an in-app channel; no email or webhook credentials are collected.</p>}
+                  </fieldset>
+                )}
+                {errors.alertChannelId && <p className="text-sm text-destructive" role="alert">{errors.alertChannelId}</p>}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11 w-full sm:w-auto"
+                  disabled={createChannel.isPending || channelsQuery.isError}
+                  onClick={() => createChannel.mutate({ name: 'Nightlamp in-app alerts' })}
+                >
+                  {createChannel.isPending ? <Loader2 className="mr-2 size-4 motion-safe:animate-spin" aria-hidden /> : <Plus className="mr-2 size-4" aria-hidden />}
+                  Create in-app channel
+                </Button>
+              </div>
+            )}
+
+            {step === 'review' && (
+              <div className="space-y-5">
+                <dl className="grid gap-4 text-sm sm:grid-cols-2">
+                  <ReviewItem label="Application" value={data.appName} />
+                  <ReviewItem label="Application URL" value={data.appUrl} />
+                  <ReviewItem label="Platform label" value={PLATFORM_OPTIONS.find((item) => item.id === data.platform)?.name ?? data.platform} />
+                  <ReviewItem label="Check type" value={CHECK_TYPES.find((item) => item.id === data.checkType)?.name ?? data.checkType} />
+                  <ReviewItem label="Check target" value={data.checkTarget} />
+                  <ReviewItem label="Schedule" value={`Every ${data.checkIntervalSec}s · ${data.checkTimeoutSec}s timeout`} />
+                  {data.checkType === 'keyword' && <ReviewItem label="Required keyword" value={data.keyword} />}
+                </dl>
+                <div className="rounded-lg border border-border bg-surface-secondary/50 p-3 text-sm text-muted-foreground">
+                  <p><strong className="text-foreground">What the backend will do:</strong> first accept and save the application, then run one real check and return its measured result.</p>
+                  <p className="mt-2">A failed check does not roll back the saved application. An unavailable scan is not shown as a completed scan.</p>
+                </div>
+                {testCheck.isPending && createdApp && (
+                  <div className="flex items-start gap-3 rounded-lg border border-border p-3" role="status" aria-live="polite">
+                    <Loader2 className="mt-0.5 size-5 shrink-0 motion-safe:animate-spin" aria-hidden />
+                    <div>
+                      <p className="text-sm font-medium">Application saved. Running the real check…</p>
+                      <p className="mt-1 text-xs text-muted-foreground">Waiting for the backend result; no percentage or outcome is being estimated.</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {step === 'results' && createdApp && (
+              <div className="space-y-5">
+                <div className="flex items-start gap-3">
+                  {outcome === 'passed' ? <CheckCircle2 className="mt-0.5 size-6 shrink-0 text-success" aria-hidden /> : <AlertCircle className={cn('mt-0.5 size-6 shrink-0', scanResult ? 'text-warning' : 'text-destructive')} aria-hidden />}
+                  <div className="min-w-0">
+                    <h2 className="break-words text-lg font-semibold">{createdApp.name} is saved</h2>
+                    <p className="mt-1 text-sm text-muted-foreground">The backend accepted the application before the scan started.</p>
+                  </div>
+                </div>
+
+                {scanRequestError && (
+                  <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4" role="alert">
+                    <p className="font-medium text-destructive">Scan not completed</p>
+                    <p className="mt-1 text-sm text-destructive">{scanRequestError}</p>
+                    <p className="mt-2 text-sm text-muted-foreground">No scan result was received. Retrying uses the saved application and does not create another one.</p>
+                  </div>
+                )}
+
+                {scanResult && (
+                  <div className="space-y-4 rounded-lg border border-border bg-surface-secondary/40 p-4" aria-live="polite">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant={outcome === 'passed' ? 'success' : outcome === 'failed' ? 'destructive' : 'secondary'}>
+                        {outcome === 'passed' ? 'Check passed' : outcome === 'failed' ? 'Check failed' : outcome === 'not_tested' ? 'Not tested' : 'Unknown result'}
+                      </Badge>
+                      <span className="text-xs text-muted-foreground">Backend status: {outcome === 'unknown' ? 'unrecognized' : scanResult.status}</span>
+                    </div>
+                    <dl className="grid gap-4 text-sm sm:grid-cols-3">
+                      <ReviewItem label="HTTP status" value={scanResult.statusCode === null ? 'Not reported' : String(scanResult.statusCode)} />
+                      <ReviewItem label="Measured latency" value={scanResult.latencyMs === null ? 'Not reported' : `${scanResult.latencyMs} ms`} />
+                      <ReviewItem label="Checked at (UTC)" value={formatUtcTimestamp(scanResult.checkedAt)} />
+                    </dl>
+                    {outcome !== 'passed' && <p className="text-sm text-muted-foreground">{safeScanError(scanResult)}</p>}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                  <Button type="button" variant="outline" className="min-h-11" disabled={testCheck.isPending} onClick={() => void runScan(createdApp.id)}>
+                    {testCheck.isPending ? <Loader2 className="mr-2 size-4 motion-safe:animate-spin" aria-hidden /> : <RefreshCw className="mr-2 size-4" aria-hidden />}
+                    {testCheck.isPending ? 'Running real check…' : 'Run check again'}
+                  </Button>
+                  <Link href="/dashboard" className={cn(buttonVariants({ variant: 'default' }), 'min-h-11')}>
+                    <Wifi className="mr-2 size-4" aria-hidden /> View overview
+                  </Link>
+                  <Button type="button" variant="ghost" className="min-h-11" disabled={isBusy} onClick={resetFlow}>Connect another app</Button>
+                </div>
+              </div>
+            )}
+
+            {step !== 'results' && (
+              <div className="flex flex-col-reverse gap-3 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
+                <Button type="button" variant="outline" className="min-h-11" disabled={currentIndex === 0 || isBusy} onClick={goBack}>
+                  <ChevronLeft className="mr-1 size-4" aria-hidden /> Back
+                </Button>
+                <Button type="submit" className="min-h-11" disabled={isBusy || (step === 'alerts' && channelsQuery.isLoading)}>
+                  {isBusy && step === 'review' ? <Loader2 className="mr-2 size-4 motion-safe:animate-spin" aria-hidden /> : step === 'review' ? <ShieldCheck className="mr-2 size-4" aria-hidden /> : null}
+                  {createApp.isPending ? 'Saving application…' : testCheck.isPending ? 'Running real check…' : step === 'review' ? 'Save app and run real check' : 'Continue'}
+                  {step !== 'review' && <ChevronRight className="ml-1 size-4" aria-hidden />}
+                </Button>
+              </div>
+            )}
+          </form>
+        </CardContent>
+      </Card>
     </div>
   )
 }
 
-function TestStep({ data, testResult, onTest, errors }: { data: WizardData; testResult: 'idle' | 'running' | 'success' | 'error'; onTest: () => void; errors: Partial<Record<keyof WizardData, string>> }) {
+function ReviewItem({ label, value }: { label: string; value: string }) {
   return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="text-lg font-medium">Test & Confirm</h3>
-        <p className="text-sm text-muted-foreground mt-1">
-          Run a test check to verify your configuration works before adding the app.
-        </p>
-      </div>
-
-      <Card className="bg-surface-secondary/50">
-        <CardContent className="pt-6 space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2 text-sm">
-            <div>
-              <p className="text-muted-foreground">Application</p>
-              <p className="font-medium">{data.appName}</p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Platform</p>
-              <p className="font-medium capitalize">{data.platform}</p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Check Type</p>
-              <p className="font-medium capitalize">
-                {CHECK_TYPES.find((c) => c.id === data.checkType)?.name}
-              </p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Check URL</p>
-              <p className="font-medium truncate max-w-[200px]">{data.checkUrl}</p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Interval</p>
-              <p className="font-medium">{data.checkInterval}s</p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Alert Channels</p>
-              <p className="font-medium">{data.alertChannels.join(', ') || 'None'}</p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <div className="space-y-4">
-        <Button
-          onClick={onTest}
-          disabled={testResult === 'running'}
-          className="w-full sm:w-auto"
-          size="lg"
-        >
-          {testResult === 'running' ? (
-            <>
-              <Loader2 className="size-4 mr-2 animate-spin" />
-              Running test check...
-            </>
-          ) : testResult === 'success' ? (
-            <>
-              <Check className="size-4 mr-2 text-success" />
-              Test passed — ready to add
-            </>
-          ) : testResult === 'error' ? (
-            <>
-              <AlertCircle className="size-4 mr-2 text-destructive" />
-              Test failed — retry or adjust
-            </>
-          ) : (
-            <>
-              <Wifi className="size-4 mr-2" />
-              Run Test Check
-            </>
-          )}
-        </Button>
-
-        {testResult === 'error' && errors.checkUrl && (
-          <p className="text-sm text-destructive" role="alert">{errors.checkUrl}</p>
-        )}
-
-        {testResult !== 'idle' && testResult !== 'running' && (
-          <p className="text-sm text-muted-foreground">
-            {testResult === 'success'
-              ? 'Your check is working correctly. Click "Add App" to start monitoring.'
-              : 'Please verify the URL and network access, then try again.'}
-          </p>
-        )}
-      </div>
-
-      <Card className="border-border bg-surface-secondary/50">
-        <CardContent className="pt-6">
-          <p className="text-sm text-muted-foreground">
-            <strong>What happens next:</strong> After adding, your app will appear in the Apps tab and the Overview dashboard.
-            The first check will run within the configured interval. You can add more checks and configure advanced settings
-            from the Monitoring and Settings pages.
-          </p>
-        </CardContent>
-      </Card>
-    </div>
-  )
-}
-
-function CompleteStep({ onClose }: { onClose: () => void }) {
-  return (
-    <div className="space-y-6 text-center">
-      <div className="size-16 mx-auto rounded-full bg-success/10 flex items-center justify-center">
-        <Check className="size-8 text-success" />
-      </div>
-      <div>
-        <h3 className="text-xl font-semibold">App Added Successfully!</h3>
-        <p className="text-muted-foreground mt-2">
-          Your application is now being monitored. The first check will run shortly.
-        </p>
-      </div>
-      <Button onClick={onClose} size="lg" className="w-full sm:w-auto">
-        View Dashboard
-      </Button>
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 break-words font-medium [overflow-wrap:anywhere]">{value}</dd>
     </div>
   )
 }

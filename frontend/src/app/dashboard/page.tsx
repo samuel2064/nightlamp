@@ -65,9 +65,10 @@ const ACTIVITY_META: Record<string, { icon: typeof Activity; className: string }
   playbook: { icon: Bot, className: 'text-info' },
 }
 
-function isStale(lastRun: string): boolean {
+function isStale(lastRun: string | null): boolean {
+  if (!lastRun) return false
   const lastRunTime = new Date(lastRun).getTime()
-  return Date.now() - lastRunTime > STALE_THRESHOLD_MS
+  return Number.isFinite(lastRunTime) && Date.now() - lastRunTime > STALE_THRESHOLD_MS
 }
 
 function InlineError({ message, retry }: { message: string; retry: () => void }) {
@@ -272,11 +273,11 @@ export default function DashboardOverview() {
             ) : monitors.length === 0 ? (
               <EmptyState
                 icon={Plus}
-                title="No apps monitored yet"
-                description="Add your first app to start watching for issues."
+                title="No apps connected yet"
+                description="Connect your first app to save its monitoring configuration and run a real check."
                 action={
-                  <Link href="/dashboard/settings" className={buttonVariants({ variant: 'default', size: 'sm' })}>
-                    <Plus className="size-4 mr-1" aria-hidden /> Add app
+                  <Link href="/dashboard/apps/new" className={`${buttonVariants({ variant: 'default' })} min-h-11`}>
+                    <Plus className="size-4 mr-1" aria-hidden /> Connect your first app
                   </Link>
                 }
               />
@@ -297,7 +298,7 @@ export default function DashboardOverview() {
                           </Badge>
                         </div>
                         <p className="mt-2 text-xs text-muted-foreground flex items-center gap-1">
-                          <span>Last run: {relativeTimestamp(monitor.lastRun)}</span>
+                          <span>Last check: {monitor.lastRun ? relativeTimestamp(monitor.lastRun) : 'not run'}</span>
                           <span title={formatUtcTimestamp(monitor.lastRun)}>
                             {formatUtcTimestamp(monitor.lastRun)}
                           </span>

@@ -64,7 +64,65 @@ export interface MonitorData {
   source: string
   enabled: boolean
   lastStatus: string
-  lastRun: string
+  lastRun: string | null
+}
+
+export type AppPlatform = 'vercel' | 'railway' | 'heroku' | 'aws' | 'gcp' | 'azure' | 'custom'
+export type AppCheckType = 'http' | 'tcp' | 'keyword'
+
+export interface AppHealthResult {
+  status: string
+  statusCode: number | null
+  latencyMs: number | null
+  errorType: string | null
+  errorDetail: string | null
+  checkedAt: string
+}
+
+export interface AppResponse {
+  id: string
+  name: string
+  url: string
+  platform: AppPlatform
+  checkType: AppCheckType
+  checkTarget: string
+  checkIntervalSec: number
+  checkTimeoutSec: number
+  enabled: boolean
+  alertChannelId: string
+  createdAt: string
+  updatedAt: string
+  latestHealth?: AppHealthResult | null
+}
+
+export interface AppCreateInput {
+  name: string
+  url: string
+  platform: AppPlatform
+  checkType: AppCheckType
+  checkTarget: string
+  checkIntervalSec: number
+  checkTimeoutSec: number
+  keyword?: string
+  enabled: true
+  alertChannelId: string
+}
+
+export interface AlertChannel {
+  id: string
+  name: string
+  type: string
+  enabled: boolean
+}
+
+export class BackendApiError extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    super(`Backend request failed (${status})`)
+    this.name = 'BackendApiError'
+    this.status = status
+  }
 }
 
 export type HealthStatus = 'healthy' | 'degraded' | 'critical'
@@ -124,6 +182,16 @@ export interface BackendClient {
   checkResults: {
     list: (params?: { limit?: number; offset?: number; status?: string }) => Promise<{ results: CheckResult[]; count: number }>
   }
+  apps: {
+    list: () => Promise<{ apps: AppResponse[]; count: number }>
+    get: (appId: string) => Promise<{ app: AppResponse }>
+    create: (input: AppCreateInput) => Promise<{ app: AppResponse }>
+    testCheck: (appId: string) => Promise<{ result: AppHealthResult }>
+  }
+  notifications: {
+    listChannels: () => Promise<{ channels: AlertChannel[]; count: number }>
+    createChannel: (input: { name: string; type: 'in-app-websocket'; config: Record<string, never> }) => Promise<{ success: true; id: string; name: string; type: string }>
+  }
   playbook: {
     list: () => Promise<{ entries: DiagnosticEntry[]; count: number }>
     search: (q: string) => Promise<{ entries: DiagnosticEntry[]; count: number }>
@@ -164,8 +232,9 @@ export function createBackendClient(token: string | null): BackendClient {
       headers,
     })
     if (!res.ok) {
-      const body = await res.text()
-      throw new Error(`Backend API error ${res.status}: ${body}`)
+      // Upstream bodies can contain target details or provider output. Keep
+      // them in the protected service and expose only a safe status failure.
+      throw new BackendApiError(res.status)
     }
     return res.json()
   }
@@ -185,6 +254,21 @@ export function createBackendClient(token: string | null): BackendClient {
         apiFetch<{ results: CheckResult[]; count: number }>(
           `/api/check-results?${new URLSearchParams(params as Record<string, string>).toString()}`
         ),
+    },
+    apps: {
+      list: () => apiFetch<{ apps: AppResponse[]; count: number }>('/api/apps'),
+      get: (appId: string) =>
+        apiFetch<{ app: AppResponse }>(`/api/apps/${encodeURIComponent(appId)}`),
+      create: (input: AppCreateInput) =>
+        apiFetchPost<{ app: AppResponse }>('/api/apps', input),
+      testCheck: (appId: string) =>
+        apiFetchPost<{ result: AppHealthResult }>(`/api/apps/${encodeURIComponent(appId)}/test-check`, {}),
+    },
+    notifications: {
+      listChannels: () =>
+        apiFetch<{ channels: AlertChannel[]; count: number }>('/api/notifications/channels'),
+      createChannel: (input: { name: string; type: 'in-app-websocket'; config: Record<string, never> }) =>
+        apiFetchPost<{ success: true; id: string; name: string; type: string }>('/api/notifications/channels', input),
     },
     playbook: {
       list: () =>
