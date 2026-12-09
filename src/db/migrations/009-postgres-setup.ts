@@ -537,7 +537,49 @@ export async function up(pool: Pool): Promise<void> {
       );
     `);
 
+    // apps (NOC-479 Connect Application flow; tenant-owned rows only)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS apps (
+        id TEXT PRIMARY KEY,
+        team_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        check_type TEXT NOT NULL CHECK(check_type IN ('http', 'tcp', 'keyword')),
+        check_target TEXT NOT NULL,
+        check_interval_sec INTEGER NOT NULL,
+        check_timeout_sec INTEGER NOT NULL,
+        keyword TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        alert_channel_id TEXT,
+        created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+        updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+        FOREIGN KEY (team_id) REFERENCES teams(id)
+      );
+    `);
+
+    // app_check_results (scan history per app)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS app_check_results (
+        id TEXT PRIMARY KEY,
+        app_id TEXT NOT NULL,
+        team_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        status_code INTEGER,
+        latency_ms INTEGER,
+        error_type TEXT,
+        error_detail TEXT,
+        checked_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+        FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE,
+        FOREIGN KEY (team_id) REFERENCES teams(id)
+      );
+    `);
+
     // Indexes
+    await client.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_apps_team_url ON apps(team_id, url)');
+    await client.query('CREATE INDEX IF NOT EXISTS idx_app_check_results_app ON app_check_results(app_id, checked_at DESC)');
+    await client.query('CREATE INDEX IF NOT EXISTS idx_app_check_results_team ON app_check_results(team_id, checked_at DESC)');
+
     await client.query('CREATE INDEX IF NOT EXISTS idx_failure_events_detected ON failure_events(detected_at)');
     await client.query('CREATE INDEX IF NOT EXISTS idx_failure_events_type_detected ON failure_events(failure_type, detected_at)');
     await client.query('CREATE INDEX IF NOT EXISTS idx_failure_events_severity_detected ON failure_events(severity, detected_at)');
@@ -605,6 +647,8 @@ export async function down(pool: Pool): Promise<void> {
     await client.query('DROP TABLE IF EXISTS alert_channels');
     await client.query('DROP TABLE IF EXISTS team_workspaces');
     await client.query('DROP TABLE IF EXISTS invitations');
+    await client.query('DROP TABLE IF EXISTS app_check_results');
+    await client.query('DROP TABLE IF EXISTS apps');
     await client.query('DROP TABLE IF EXISTS memberships');
     await client.query('DROP TABLE IF EXISTS teams');
     await client.query('DROP TABLE IF EXISTS perf_diagnoses');

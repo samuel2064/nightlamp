@@ -407,7 +407,7 @@ describe('NOC-323 durable storage', () => {
       }
 
       // Verify total table count matches (37 tables)
-      assert.strictEqual(pgTableNames.length, 37, `Postgres migration should have 37 tables, got ${pgTableNames.length}`);
+      assert.strictEqual(pgTableNames.length, 39, `Postgres migration should have 39 tables, got ${pgTableNames.length}`);
     });
   });
 
