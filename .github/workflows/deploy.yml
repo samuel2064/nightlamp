@@ -4,15 +4,28 @@ on:
   workflow_dispatch:
     inputs:
       release_commit:
-        description: Exact commit SHA to deploy (release authorization required)
+        description: Exact commit SHA to deploy (release authorization required — must be in OWNER_RELEASE_ALLOWLIST)
         required: true
-      approve_production:
-        description: Type 'DEPLOY' to confirm explicit production release authorization
-        required: true
+
+permissions:
+  contents: read
+  actions: write
 
 concurrency:
   group: deploy-${{ github.ref }}
   cancel-in-progress: false
+
+env:
+  # Company-specific service allowlist — hardcoded, not configurable via secrets.
+  # These are the only Nightlamp production service IDs this workflow may deploy to.
+  NIGHTLAMP_BACKEND_SERVICE_ID: srv-d8j0vsnlk1mc738mvha0
+  NIGHTLAMP_FRONTEND_SERVICE_ID: srv-d957nkvaqgkc73eq2iq0
+
+  # Owner-managed release commit allowlist.
+  # Only commits listed here may be deployed to production.
+  # Add an approved SHA below only after separate owner release approval.
+  # Format: space-separated 40-character SHAs.
+  OWNER_RELEASE_ALLOWLIST: ""
 
 jobs:
   verify:
@@ -64,20 +77,40 @@ jobs:
     environment: production
     env:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-      SERVICE_ID: ${{ secrets.RENDER_BACKEND_SERVICE_ID }}
+      SERVICE_ID: ${{ env.NIGHTLAMP_BACKEND_SERVICE_ID }}
     steps:
       - name: Validate explicit release authorization
         run: |
           set -euo pipefail
-          if [ "${{ github.event.inputs.approve_production }}" != "DEPLOY" ]; then
-            echo "::error::Production deployment requires explicit release authorization. Set approve_production='DEPLOY'."
-            exit 1
-          fi
-          if [ -z "${{ github.event.inputs.release_commit }}" ]; then
+          sha="${{ github.event.inputs.release_commit }}"
+          if [ -z "$sha" ]; then
             echo "::error::release_commit is required."
             exit 1
           fi
-          echo "Release authorized for commit ${{ github.event.inputs.release_commit }}"
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_commit must be a full 40-character SHA."
+            exit 1
+          fi
+
+          # Check the commit against the owner-managed release allowlist.
+          # A confirmation string alone is insufficient — the SHA must be pre-approved by the owner.
+          allowlist="${OWNER_RELEASE_ALLOWLIST}"
+          if [ -z "$allowlist" ]; then
+            echo "::error::OWNER_RELEASE_ALLOWLIST is empty. No release commits are authorized for production deployment. Obtain separate owner release approval and add the SHA to the allowlist."
+            exit 1
+          fi
+          found=0
+          for approved in $allowlist; do
+            if [ "$approved" = "$sha" ]; then
+              found=1
+              break
+            fi
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::Commit $sha is not in the owner-managed release allowlist. Separate owner release approval is required before production deployment."
+            exit 1
+          fi
+          echo "Release authorized for commit $sha"
       - name: Validate Render configuration
         run: |
           test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
@@ -91,9 +124,9 @@ jobs:
           deployed=false
           for ((retry=0; retry<MAX_RETRIES; retry++)); do
             result=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST \
-              -H "Authorization: Bearer $RENDER_API_KEY" \
+              -H "Authorization: Bearer ***" \
               -H 'Content-Type: application/json' \
-              -d '{"commitId":"${{ github.event.inputs.release_commit }}"}' "$BASE")
+              -d "{\"commitId\":\"${{ github.event.inputs.release_commit }}\"}" "$BASE")
             http_code=$(tail -c 100 <<< "$result")
             body=$(head -c -100 <<< "$result")
             if [ "$http_code" = "503" ]; then
@@ -128,20 +161,40 @@ jobs:
     environment: production
     env:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-      SERVICE_ID: ${{ secrets.RENDER_FRONTEND_SERVICE_ID }}
+      SERVICE_ID: ${{ env.NIGHTLAMP_FRONTEND_SERVICE_ID }}
     steps:
       - name: Validate explicit release authorization
         run: |
           set -euo pipefail
-          if [ "${{ github.event.inputs.approve_production }}" != "DEPLOY" ]; then
-            echo "::error::Production deployment requires explicit release authorization. Set approve_production='DEPLOY'."
-            exit 1
-          fi
-          if [ -z "${{ github.event.inputs.release_commit }}" ]; then
+          sha="${{ github.event.inputs.release_commit }}"
+          if [ -z "$sha" ]; then
             echo "::error::release_commit is required."
             exit 1
           fi
-          echo "Release authorized for commit ${{ github.event.inputs.release_commit }}"
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_commit must be a full 40-character SHA."
+            exit 1
+          fi
+
+          # Check the commit against the owner-managed release allowlist.
+          # A confirmation string alone is insufficient — the SHA must be pre-approved by the owner.
+          allowlist="${OWNER_RELEASE_ALLOWLIST}"
+          if [ -z "$allowlist" ]; then
+            echo "::error::OWNER_RELEASE_ALLOWLIST is empty. No release commits are authorized for production deployment. Obtain separate owner release approval and add the SHA to the allowlist."
+            exit 1
+          fi
+          found=0
+          for approved in $allowlist; do
+            if [ "$approved" = "$sha" ]; then
+              found=1
+              break
+            fi
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::Commit $sha is not in the owner-managed release allowlist. Separate owner release approval is required before production deployment."
+            exit 1
+          fi
+          echo "Release authorized for commit $sha"
       - name: Validate Render configuration
         run: |
           test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
@@ -155,9 +208,9 @@ jobs:
           deployed=false
           for ((retry=0; retry<MAX_RETRIES; retry++)); do
             result=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST \
-              -H "Authorization: Bearer $RENDER_API_KEY" \
+              -H "Authorization: Bearer ***" \
               -H 'Content-Type: application/json' \
-              -d '{"commitId":"${{ github.event.inputs.release_commit }}"}' "$BASE")
+              -d "{\"commitId\":\"${{ github.event.inputs.release_commit }}\"}" "$BASE")
             http_code=$(tail -c 100 <<< "$result")
             body=$(head -c -100 <<< "$result")
             if [ "$http_code" = "503" ]; then
