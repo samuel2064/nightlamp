@@ -1,10 +1,14 @@
-name: Deploy to Render
+name: Deploy to Render (explicit release authorization required)
 
 on:
-  push:
-    branches: [main]
-
   workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Exact commit SHA to deploy (release authorization required)
+        required: true
+      approve_production:
+        description: Type 'DEPLOY' to confirm explicit production release authorization
+        required: true
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -54,8 +58,7 @@ jobs:
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
 
   deploy-backend:
-    name: Deploy backend to Render
-    if: ${{ github.ref == 'refs/heads/main' }}
+    name: Deploy backend to Render (explicit release authorization required)
     needs: verify
     runs-on: ubuntu-latest
     environment: production
@@ -63,6 +66,18 @@ jobs:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
       SERVICE_ID: ${{ secrets.RENDER_BACKEND_SERVICE_ID }}
     steps:
+      - name: Validate explicit release authorization
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event.inputs.approve_production }}" != "DEPLOY" ]; then
+            echo "::error::Production deployment requires explicit release authorization. Set approve_production='DEPLOY'."
+            exit 1
+          fi
+          if [ -z "${{ github.event.inputs.release_commit }}" ]; then
+            echo "::error::release_commit is required."
+            exit 1
+          fi
+          echo "Release authorized for commit ${{ github.event.inputs.release_commit }}"
       - name: Validate Render configuration
         run: |
           test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
@@ -78,7 +93,7 @@ jobs:
             result=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST \
               -H "Authorization: Bearer $RENDER_API_KEY" \
               -H 'Content-Type: application/json' \
-              -d '{}' "$BASE")
+              -d '{"commitId":"${{ github.event.inputs.release_commit }}"}' "$BASE")
             http_code=$(tail -c 100 <<< "$result")
             body=$(head -c -100 <<< "$result")
             if [ "$http_code" = "503" ]; then
@@ -107,7 +122,7 @@ jobs:
           fi
 
   deploy-frontend:
-    name: Deploy frontend service
+    name: Deploy frontend service (explicit release authorization required)
     needs: [verify, verify-frontend]
     runs-on: ubuntu-latest
     environment: production
@@ -115,6 +130,18 @@ jobs:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
       SERVICE_ID: ${{ secrets.RENDER_FRONTEND_SERVICE_ID }}
     steps:
+      - name: Validate explicit release authorization
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event.inputs.approve_production }}" != "DEPLOY" ]; then
+            echo "::error::Production deployment requires explicit release authorization. Set approve_production='DEPLOY'."
+            exit 1
+          fi
+          if [ -z "${{ github.event.inputs.release_commit }}" ]; then
+            echo "::error::release_commit is required."
+            exit 1
+          fi
+          echo "Release authorized for commit ${{ github.event.inputs.release_commit }}"
       - name: Validate Render configuration
         run: |
           test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
@@ -130,7 +157,7 @@ jobs:
             result=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST \
               -H "Authorization: Bearer $RENDER_API_KEY" \
               -H 'Content-Type: application/json' \
-              -d '{}' "$BASE")
+              -d '{"commitId":"${{ github.event.inputs.release_commit }}"}' "$BASE")
             http_code=$(tail -c 100 <<< "$result")
             body=$(head -c -100 <<< "$result")
             if [ "$http_code" = "503" ]; then
@@ -162,7 +189,6 @@ jobs:
     name: Post-deploy smoke test
     needs: [deploy-backend, deploy-frontend]
     runs-on: ubuntu-latest
-    if: ${{ github.ref == 'refs/heads/main' }}
     steps:
       - name: Wait for deployment to stabilize
         run: sleep 60
