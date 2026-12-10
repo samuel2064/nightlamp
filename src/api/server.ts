@@ -26,6 +26,7 @@ import { createPlaybookEngine } from '../playbook/engine';
 import { appRouter, createTRPCContextFromNodeRequest } from './trpc';
 import { ApiAuthError, AuthContext, TeamRole, assertTeamMembership, authenticateRequestAsync, requireRole } from './auth';
 import { tenantFilter, tenantOwnedFilter, rowBelongsToTenant } from './tenant';
+import { getDatabaseConfig, getBootId } from '../db';
 
 export interface ApiConfig {
   port: number;
@@ -718,6 +719,9 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
           });
           return;
         }
+        if (!requireTenantScope(res, teamId)) {
+          return;
+        }
         const tenantScope = tenantOwnedFilter('team_id', teamId);
         const result = db.exec(`SELECT id, name, type, enabled, team_id, created_at FROM alert_channels WHERE ${tenantScope.clause} ORDER BY created_at DESC`, tenantScope.params);
         const channels = result.length > 0 ? result[0].values.map((row: any) => ({
@@ -804,6 +808,9 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
               res.end(JSON.stringify({ error: err.message }));
             }
           });
+          return;
+        }
+        if (!requireTenantScope(res, teamId)) {
           return;
         }
         const ruleScope = tenantOwnedFilter('ar.team_id', teamId);
@@ -1736,10 +1743,15 @@ export function startApiServer(db: Database, config: ApiConfig): http.Server {
           : 0;
         const errorBudgetObjectivePct = SELF_MONITOR_DEFAULTS.maxErrorRate * 100;
 
+        const dbConfig = getDatabaseConfig();
+        const bootId = getBootId();
+
         const selfMonitor = {
           status: 'ok',
           timestamp: new Date().toISOString(),
           uptimeSeconds,
+          storageMode: dbConfig.mode,
+          bootId,
           stats: {
             checks: checkCount[0]?.values[0]?.[0] || 0,
             failureEvents: eventCount[0]?.values[0]?.[0] || 0,

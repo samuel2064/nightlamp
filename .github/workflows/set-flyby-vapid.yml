@@ -1,0 +1,45 @@
+name: Set Flyby VAPID keys on prod API
+
+# TIR-1763: set VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY (+ VAPID_SUBJECT) on the
+# production flyby-api Render service, redeploy, and verify that
+# GET https://flyby-api.onrender.com/api/metrics reports pushConfigured: true.
+# Safe to re-run: a valid existing keypair is left untouched; otherwise a fresh
+# pair is generated and both vars are rotated (no push subscribe UI yet, so no
+# real subscriptions exist). Key values are never logged.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/set-flyby-vapid.yml
+      - scripts/set-flyby-vapid.mjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: set-flyby-vapid
+  cancel-in-progress: false
+
+jobs:
+  set-vapid:
+    name: Configure VAPID keypair on flyby-api
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      FLYBY_API_SERVICE_ID: srv-dak58lm1egvs73957l50
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Preflight
+        run: |
+          test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
+          echo "preflight ok"
+
+      - name: Set VAPID keys, redeploy, verify pushConfigured
+        run: node scripts/set-flyby-vapid.mjs

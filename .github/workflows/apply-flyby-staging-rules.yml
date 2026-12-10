@@ -1,0 +1,44 @@
+name: Apply Flyby staging static-site rules
+
+# TIR-1662: push the corrected routes/headers (manifest Content-Type,
+# favicon rewrites, SPA catch-all last) to the existing flyby-web-staging
+# static site without a full re-provision.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apply-flyby-staging-rules
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Apply routes + headers to flyby-web-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+    steps:
+      - name: Checkout nightlamp
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Apply the static-site rules to the staging web service
+        run: |
+          set -euo pipefail
+          test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY is missing"; exit 1; }
+          node scripts/apply-flyby-staging-static-rules.mjs 2>&1 | tee staging-rules.log
+
+      - name: Verify the live staging headers
+        run: |
+          set -euo pipefail
+          for p in /manifest.webmanifest /favicon.svg /favicon.ico / /airport/JFK; do
+            echo "== $p"
+            curl -s -o /dev/null -D - --max-time 60 "https://flyby-web-staging.onrender.com$p" | grep -iE '^HTTP|content-type|content-length' || true
+          done

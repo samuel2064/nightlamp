@@ -22,4 +22,5 @@ services:
       - key: NEXT_PUBLIC_BACKEND_URL
         value: https://nightlamp-api.onrender.com
     healthCheckPath: /
-    autoDeploy: true
+    autoDeploy: false
+    autoDeployTrigger: off

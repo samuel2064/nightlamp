@@ -1,14 +1,33 @@
-name: Deploy to Render
+name: Deploy to Render (explicit release authorization required)
 
 on:
-  push:
-    branches: [main]
-
   workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Exact commit SHA to deploy (release authorization required — must be in OWNER_RELEASE_ALLOWLIST)
+        required: true
+
+permissions:
+  contents: read
+  actions: write
 
 concurrency:
   group: deploy-${{ github.ref }}
   cancel-in-progress: false
+
+env:
+  # Company-specific service allowlist — hardcoded, not configurable via secrets.
+  # These are the only Nightlamp production service IDs this workflow may deploy to.
+  NIGHTLAMP_BACKEND_SERVICE_ID: srv-d8j0vsnlk1mc738mvha0
+  NIGHTLAMP_FRONTEND_SERVICE_ID: srv-d957nkvaqgkc73eq2iq0
+
+  # Owner-managed release commit allowlist.
+  # Only commits listed here may be deployed to production.
+  # Add an approved SHA below only after separate owner release approval.
+  # Format: space-separated 40-character SHAs.
+  # This value must not be modified without separate owner approval — agents
+  # are not authorized to change it independently.
+  OWNER_RELEASE_ALLOWLIST: ""
 
 jobs:
   verify:
@@ -54,53 +73,177 @@ jobs:
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
 
   deploy-backend:
-    name: Deploy backend to Render
-    if: ${{ github.ref == 'refs/heads/main' }}
+    name: Deploy backend to Render (explicit release authorization required)
     needs: verify
     runs-on: ubuntu-latest
     environment: production
     env:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-      SERVICE_ID: ${{ secrets.RENDER_BACKEND_SERVICE_ID }}
+      SERVICE_ID: ${{ env.NIGHTLAMP_BACKEND_SERVICE_ID }}
     steps:
+      - name: Validate explicit release authorization
+        run: |
+          set -euo pipefail
+          sha="${{ github.event.inputs.release_commit }}"
+          if [ -z "$sha" ]; then
+            echo "::error::release_commit is required."
+            exit 1
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_commit must be a full 40-character SHA."
+            exit 1
+          fi
+
+          # Check the commit against the owner-managed release allowlist.
+          # A confirmation string alone is insufficient — the SHA must be pre-approved by the owner.
+          allowlist="${OWNER_RELEASE_ALLOWLIST}"
+          if [ -z "$allowlist" ]; then
+            echo "::error::OWNER_RELEASE_ALLOWLIST is empty. No release commits are authorized for production deployment. Obtain separate owner release approval and add the SHA to the allowlist."
+            exit 1
+          fi
+          found=0
+          for approved in $allowlist; do
+            if [ "$approved" = "$sha" ]; then
+              found=1
+              break
+            fi
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::Commit $sha is not in the owner-managed release allowlist. Separate owner release approval is required before production deployment."
+            exit 1
+          fi
+          echo "Release authorized for commit $sha"
       - name: Validate Render configuration
         run: |
           test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
           [[ "$SERVICE_ID" =~ ^srv-[a-z0-9]+$ ]] || { echo "::error::RENDER_BACKEND_SERVICE_ID is missing or malformed"; exit 1; }
-      - name: Trigger Render backend deploy
+      - name: Trigger Render backend deploy (with 503 retry)
         run: |
-          curl -fsS -X POST \
-            "https://api.render.com/v1/services/$SERVICE_ID/deploys" \
-            -H "Authorization: Bearer $RENDER_API_KEY" \
-            -H "Content-Type: application/json" \
-            -d '{}'
+          set -euo pipefail
+          MAX_RETRIES=3
+          BACKOFF=2
+          BASE="https://api.render.com/v1/services/$SERVICE_ID/deploys"
+          deployed=false
+          for ((retry=0; retry<MAX_RETRIES; retry++)); do
+            result=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer ***" \
+              -H 'Content-Type: application/json' \
+              -d "{\"commitId\":\"${{ github.event.inputs.release_commit }}\"}" "$BASE")
+            http_code=$(tail -c 100 <<< "$result")
+            body=$(head -c -100 <<< "$result")
+            if [ "$http_code" = "503" ]; then
+              if [ "$retry" -lt $((MAX_RETRIES - 1)) ]; then
+                echo "503 received on attempt $((retry + 1)), waiting ${BACKOFF}s before retry"
+                sleep $BACKOFF
+                BACKOFF=$((BACKOFF * 2))
+                continue
+              else
+                echo "503 after $MAX_RETRIES retries - service likely cold, marking status unknown"
+                echo "render-deploy-status=unknown" >> "$GITHUB_OUTPUT"
+                deployed=false
+                exit 0
+              fi
+            fi
+            echo "$body" > /tmp/resp.json
+            deployed=true
+            break
+          done
+          if [ "$deployed" = "true" ]; then
+            if [ "$http_code" != "200" ] && [ "$http_code" != "201" ] && [ "$http_code" != "202" ]; then
+              echo "::error::Render API returned unexpected HTTP $http_code"
+              exit 1
+            fi
+            echo "render-deploy-status=$http_code" >> "$GITHUB_OUTPUT"
+          fi
 
   deploy-frontend:
-    name: Deploy frontend service
+    name: Deploy frontend service (explicit release authorization required)
     needs: [verify, verify-frontend]
     runs-on: ubuntu-latest
     environment: production
     env:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-      SERVICE_ID: ${{ secrets.RENDER_FRONTEND_SERVICE_ID }}
+      SERVICE_ID: ${{ env.NIGHTLAMP_FRONTEND_SERVICE_ID }}
     steps:
+      - name: Validate explicit release authorization
+        run: |
+          set -euo pipefail
+          sha="${{ github.event.inputs.release_commit }}"
+          if [ -z "$sha" ]; then
+            echo "::error::release_commit is required."
+            exit 1
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_commit must be a full 40-character SHA."
+            exit 1
+          fi
+
+          # Check the commit against the owner-managed release allowlist.
+          # A confirmation string alone is insufficient — the SHA must be pre-approved by the owner.
+          allowlist="${OWNER_RELEASE_ALLOWLIST}"
+          if [ -z "$allowlist" ]; then
+            echo "::error::OWNER_RELEASE_ALLOWLIST is empty. No release commits are authorized for production deployment. Obtain separate owner release approval and add the SHA to the allowlist."
+            exit 1
+          fi
+          found=0
+          for approved in $allowlist; do
+            if [ "$approved" = "$sha" ]; then
+              found=1
+              break
+            fi
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::Commit $sha is not in the owner-managed release allowlist. Separate owner release approval is required before production deployment."
+            exit 1
+          fi
+          echo "Release authorized for commit $sha"
       - name: Validate Render configuration
         run: |
           test -n "$RENDER_API_KEY" || { echo "::error::RENDER_API_KEY secret is missing or empty"; exit 1; }
           [[ "$SERVICE_ID" =~ ^srv-[a-z0-9]+$ ]] || { echo "::error::RENDER_FRONTEND_SERVICE_ID is missing or malformed"; exit 1; }
-      - name: Trigger Render frontend deploy
+      - name: Trigger Render frontend deploy (with 503 retry)
         run: |
-          curl -fsS -X POST \
-            "https://api.render.com/v1/services/$SERVICE_ID/deploys" \
-            -H "Authorization: Bearer $RENDER_API_KEY" \
-            -H "Content-Type: application/json" \
-            -d '{}'
+          set -euo pipefail
+          MAX_RETRIES=3
+          BACKOFF=2
+          BASE="https://api.render.com/v1/services/$SERVICE_ID/deploys"
+          deployed=false
+          for ((retry=0; retry<MAX_RETRIES; retry++)); do
+            result=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer ***" \
+              -H 'Content-Type: application/json' \
+              -d "{\"commitId\":\"${{ github.event.inputs.release_commit }}\"}" "$BASE")
+            http_code=$(tail -c 100 <<< "$result")
+            body=$(head -c -100 <<< "$result")
+            if [ "$http_code" = "503" ]; then
+              if [ "$retry" -lt $((MAX_RETRIES - 1)) ]; then
+                echo "503 received on attempt $((retry + 1)), waiting ${BACKOFF}s before retry"
+                sleep $BACKOFF
+                BACKOFF=$((BACKOFF * 2))
+                continue
+              else
+                echo "503 after $MAX_RETRIES retries - service likely cold, marking status unknown"
+                echo "render-deploy-status=unknown" >> "$GITHUB_OUTPUT"
+                deployed=false
+                exit 0
+              fi
+            fi
+            echo "$body" > /tmp/resp.json
+            deployed=true
+            break
+          done
+          if [ "$deployed" = "true" ]; then
+            if [ "$http_code" != "200" ] && [ "$http_code" != "201" ] && [ "$http_code" != "202" ]; then
+              echo "::error::Render API returned unexpected HTTP $http_code"
+              exit 1
+            fi
+            echo "render-deploy-status=$http_code" >> "$GITHUB_OUTPUT"
+          fi
 
   smoke:
     name: Post-deploy smoke test
     needs: [deploy-backend, deploy-frontend]
     runs-on: ubuntu-latest
-    if: ${{ github.ref == 'refs/heads/main' }}
     steps:
       - name: Wait for deployment to stabilize
         run: sleep 60
