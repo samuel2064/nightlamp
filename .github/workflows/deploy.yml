@@ -25,6 +25,8 @@ env:
   # Only commits listed here may be deployed to production.
   # Add an approved SHA below only after separate owner release approval.
   # Format: space-separated 40-character SHAs.
+  # This value must not be modified without separate owner approval — agents
+  # are not authorized to change it independently.
   OWNER_RELEASE_ALLOWLIST: ""
 
 jobs:
